@@ -1,0 +1,29 @@
+# PC에서 PostgreSQL 18 + pgvector를 띄운다. 값은 같은 폴더의 .env에서 읽는다.
+# 실행: docker compose up -d    멈춤: docker compose stop
+name: real-estate-qa-agent
+
+services:
+  db:
+    image: pgvector/pgvector:1.0.0-pg18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-reqa}
+      POSTGRES_DB: ${POSTGRES_DB:-reqa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 적으세요}
+    ports:
+      # 이 PC 안에서만 접속하게 127.0.0.1에만 연다.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18부터 공식 이미지의 데이터 위치가 /var/lib/postgresql/18/docker로 바뀌어
+      # 볼륨은 그 위인 /var/lib/postgresql에 붙인다.
+      - pgdata:/var/lib/postgresql
+      # 예시 SQL을 컨테이너 안 psql로 돌릴 수 있게 읽기 전용으로 붙인다.
+      # 예: docker compose exec db psql -U reqa -d reqa -f /sql/examples/02_load_check.sql
+      - ./sql:/sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:

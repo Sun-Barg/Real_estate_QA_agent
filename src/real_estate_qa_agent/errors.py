@@ -1,0 +1,42 @@
+"""적재 중에 일부러 내는 오류의 종류.
+
+어떤 오류도 자동으로 재시도하지 않는다. 받기(fetch)는 오류가 나면 그 자리에서 멈추고,
+넣기(load)는 형식 오류가 난 단위만 넣지 않고 끝에 모아서 알린다.
+"""
+
+
+class IngestError(Exception):
+    """이 패키지가 내는 오류의 바탕."""
+
+
+class ApiError(IngestError):
+    """API가 오류를 돌려주었거나 응답을 받지 못했다."""
+
+    def __init__(self, code: str | None, message: str) -> None:
+        self.code = code
+        self.message = message
+        super().__init__(f"[{code}] {message}" if code else message)
+
+
+class ApiLimitError(ApiError):
+    """하루 한도(22)나 초당 한도(23)에 걸렸다. 그날 받기는 여기서 끝낸다."""
+
+
+class RequestBudgetError(IngestError):
+    """한 번 실행에 쓰기로 한 요청 수(--max-requests)를 다 썼다."""
+
+
+class MissingKeyError(IngestError):
+    """API에서 받아야 하는데 인증키가 없다."""
+
+
+class DataFormatError(IngestError):
+    """응답이 기술문서나 이 코드가 세운 가정과 다르다."""
+
+
+class CacheError(IngestError):
+    """data/raw/ 안의 저장본이 온전하지 않다."""
+
+
+class LoaderBusyError(IngestError):
+    """다른 적재(load)가 같은 DB에서 돌고 있다."""

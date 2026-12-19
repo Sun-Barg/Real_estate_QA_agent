@@ -1,0 +1,17 @@
+# 비밀 값(인증키, DB 비밀번호)
+.env
+
+# 개인 작업 기록(저장소에 올리지 않는다)
+claude/
+
+# API 원본 응답과 적재 산출물(저장소에 올리지 않는다)
+data/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.egg-info/

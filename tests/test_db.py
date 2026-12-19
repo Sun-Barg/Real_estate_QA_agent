@@ -1,0 +1,173 @@
+"""넣기(DB) 시험: 스키마, 단위째 바꿔 넣기, 실패하면 그대로, 해제 건 뷰, 동시 적재 막기.
+
+임시 스키마 안에서만 돈다(conftest.py의 db_conn).
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import psycopg
+import pytest
+from fakes import make_item, make_page
+
+from real_estate_qa_agent import db
+from real_estate_qa_agent.cache import CachedUnit, UnitKey, UnitMeta
+from real_estate_qa_agent.config import load_settings
+from real_estate_qa_agent.errors import LoaderBusyError
+from real_estate_qa_agent.parse import TRADE_COLUMNS, Trade, item_to_trade, parse_envelope
+from real_estate_qa_agent.regions import SEOUL_GU
+
+SQL_EXAMPLES = Path(__file__).resolve().parents[1] / "sql" / "examples"
+FETCHED_AT = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+
+
+def unit_with(key: UnitKey, items: list[dict[str, str | None]]) -> tuple[CachedUnit, list[Trade]]:
+    """가짜 원본 한 쪽으로 된 단위와, 그것을 읽은 거래들."""
+    page = make_page(items)
+    meta = UnitMeta(key.lawd_cd, key.deal_ym, FETCHED_AT, len(items), 1000, ("page_001.xml",))
+    unit = CachedUnit(meta=meta, pages=(page,))
+    trades = [item_to_trade(item, key, i) for i, item in enumerate(parse_envelope(page).items, start=1)]
+    return unit, trades
+
+
+def items_for(key: UnitKey, n: int, **overrides: str | None) -> list[dict[str, str | None]]:
+    year, month = key.deal_ym[:4], str(int(key.deal_ym[4:]))
+    return [
+        make_item(sggCd=key.lawd_cd, dealYear=year, dealMonth=month, aptSeq=f"{key.lawd_cd}-{i:04d}", **overrides)
+        for i in range(n)
+    ]
+
+
+def count(conn: psycopg.Connection, query: str, params: tuple = ()) -> int:
+    return conn.execute(query, params).fetchone()[0]
+
+
+@pytest.fixture
+def conn(db_conn: psycopg.Connection) -> psycopg.Connection:
+    db.ensure_schema(db_conn, SEOUL_GU)
+    return db_conn
+
+
+A = UnitKey("11110", "202407")
+B = UnitKey("11110", "202408")
+C = UnitKey("11680", "202407")
+
+
+def test_schema_can_be_applied_again(conn: psycopg.Connection) -> None:
+    db.ensure_schema(conn, SEOUL_GU)
+    assert count(conn, "SELECT count(*) FROM region") == 25
+
+
+def test_trade_columns_match_table(conn: psycopg.Connection) -> None:
+    columns = [
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'apt_trade' ORDER BY ordinal_position"
+        )
+    ]
+    assert columns == ["trade_id", "load_id", *TRADE_COLUMNS]
+
+
+def test_values_round_trip(conn: psycopg.Connection) -> None:
+    unit, trades = unit_with(A, items_for(A, 1, dealAmount="135,500", excluUseAr="84.9876", floor="-1"))
+    db.replace_unit(conn, unit, trades)
+    row = conn.execute(
+        "SELECT deal_amount_manwon, exclu_use_ar::text, floor, deal_date, bonbun FROM apt_trade"
+    ).fetchone()
+    assert row == (135500, "84.9876", -1, date(2024, 7, 15), "0001")
+
+
+def test_same_unit_twice_leaves_one_copy(conn: psycopg.Connection) -> None:
+    unit, trades = unit_with(A, items_for(A, 3))
+    first = db.replace_unit(conn, unit, trades)
+    second = db.replace_unit(conn, unit, trades)
+    assert count(conn, "SELECT count(*) FROM apt_trade") == 3
+    assert count(conn, "SELECT count(DISTINCT load_id) FROM apt_trade") == 1
+    assert count(conn, "SELECT max(load_id) FROM apt_trade") == second > first
+    assert count(conn, "SELECT count(*) FROM load_log") == 2  # 적재 기록은 쌓인다
+
+
+def test_reloading_one_unit_leaves_others_alone(conn: psycopg.Connection) -> None:
+    for key, n in ((A, 3), (B, 2), (C, 4)):
+        db.replace_unit(conn, *unit_with(key, items_for(key, n)))
+    db.replace_unit(conn, *unit_with(A, items_for(A, 1)))  # A가 3건에서 1건으로 바뀌었다
+
+    per_unit = dict(
+        ((lawd, ym), n)
+        for lawd, ym, n in conn.execute("SELECT lawd_cd, deal_ym, count(*) FROM apt_trade GROUP BY 1, 2")
+    )
+    assert per_unit == {("11110", "202407"): 1, ("11110", "202408"): 2, ("11680", "202407"): 4}
+
+
+def test_failed_load_keeps_previous_rows(conn: psycopg.Connection) -> None:
+    unit, trades = unit_with(A, items_for(A, 3))
+    db.replace_unit(conn, unit, trades)
+    logs_before = count(conn, "SELECT count(*) FROM load_log")
+
+    bad = list(trades)
+    bad[-1] = replace(bad[-1], deal_amount_manwon=0)  # CHECK에 걸리는 행
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.replace_unit(conn, unit, bad)
+
+    assert count(conn, "SELECT count(*) FROM apt_trade") == 3  # 지우기도 되돌려졌다
+    assert count(conn, "SELECT count(*) FROM load_log") == logs_before
+
+
+def test_empty_unit_clears_rows_and_records_load(conn: psycopg.Connection) -> None:
+    db.replace_unit(conn, *unit_with(A, items_for(A, 2)))
+    db.replace_unit(conn, *unit_with(A, []))
+    assert count(conn, "SELECT count(*) FROM apt_trade") == 0
+    assert count(conn, "SELECT row_count FROM load_log ORDER BY load_id DESC LIMIT 1") == 0
+
+
+def test_view_leaves_out_cancelled_trades(conn: psycopg.Connection) -> None:
+    items = items_for(A, 3)
+    items[1]["cdealType"] = "O"
+    db.replace_unit(conn, *unit_with(A, items))
+    assert count(conn, "SELECT count(*) FROM apt_trade") == 3  # 해제 건도 행으로 남는다
+    assert count(conn, "SELECT count(*) FROM apt_trade_not_cancelled") == 2
+
+
+def test_table_refuses_unknown_cancel_value(conn: psycopg.Connection) -> None:
+    unit, trades = unit_with(A, items_for(A, 1))
+    odd = [replace(trades[0], cdeal_type="Y")]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.replace_unit(conn, unit, odd)
+
+
+def test_mixed_units_are_refused(conn: psycopg.Connection) -> None:
+    unit, _ = unit_with(A, items_for(A, 1))
+    _, other = unit_with(B, items_for(B, 1))
+    with pytest.raises(ValueError, match="섞였습니다"):
+        db.replace_unit(conn, unit, other)
+
+
+def test_second_loader_is_refused(conn: psycopg.Connection) -> None:
+    other = psycopg.connect(**load_settings().db.connect_kwargs(), autocommit=True)
+    try:
+        with db.loader_lock(other):
+            with pytest.raises(LoaderBusyError):
+                with db.loader_lock(conn):
+                    pass
+        with db.loader_lock(conn):  # 앞의 적재가 끝나면 잡을 수 있다
+            pass
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize("path", sorted(SQL_EXAMPLES.glob("*.sql")), ids=lambda p: p.name)
+def test_example_sql_runs(conn: psycopg.Connection, path: Path) -> None:
+    items = items_for(A, 2)
+    items[0]["cdealType"] = "O"
+    items[0]["cdealDay"] = "24.08.01"
+    db.replace_unit(conn, *unit_with(A, items))
+    db.replace_unit(conn, *unit_with(C, items_for(C, 1)))
+    rows = conn.execute(path.read_text(encoding="utf-8")).fetchall()
+    if path.name.startswith("02_"):
+        assert rows == []  # 점검 쿼리: 맞으면 0행
+    else:
+        assert rows

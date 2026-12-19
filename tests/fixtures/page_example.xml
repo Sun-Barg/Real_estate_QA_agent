@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- 기술문서 '요청/응답 메시지 예제'와 같은 모양. 값은 모두 가짜다(결정 9). -->
+<response>
+<header>
+<resultCode>000</resultCode>
+<resultMsg>OK</resultMsg>
+</header>
+<body>
+<items>
+<item>
+<aptDong> </aptDong>
+<aptNm>가상단지</aptNm>
+<aptSeq>11110-0001</aptSeq>
+<bonbun>0001</bonbun>
+<bubun>0002</bubun>
+<buildYear>2010</buildYear>
+<buyerGbn>개인</buyerGbn>
+<cdealDay> </cdealDay>
+<cdealType> </cdealType>
+<dealAmount>12,000</dealAmount>
+<dealDay>23</dealDay>
+<dealMonth>7</dealMonth>
+<dealYear>2024</dealYear>
+<dealingGbn>중개거래</dealingGbn>
+<estateAgentSggNm>서울 종로구</estateAgentSggNm>
+<excluUseAr>17.811</excluUseAr>
+<floor>10</floor>
+<jibun>1-2</jibun>
+<landCd>1</landCd>
+<landLeaseholdGbn>N</landLeaseholdGbn>
+<rgstDate> </rgstDate>
+<roadNm>가상로1길</roadNm>
+<roadNmBonbun>00028</roadNmBonbun>
+<roadNmBubun>00000</roadNmBubun>
+<roadNmCd>1234567</roadNmCd>
+<roadNmSeq>01</roadNmSeq>
+<roadNmSggCd>11110</roadNmSggCd>
+<roadNmbCd>0</roadNmbCd>
+<sggCd>11110</sggCd>
+<slerGbn>개인</slerGbn>
+<umdCd>10100</umdCd>
+<umdNm>가상동</umdNm>
+</item>
+</items>
+<numOfRows>1</numOfRows>
+<pageNo>1</pageNo>
+<totalCount>40</totalCount>
+</body>
+</response>

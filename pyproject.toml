@@ -1,0 +1,27 @@
+[project]
+name = "real-estate-qa-agent"
+version = "0.1.0"
+description = "국토교통부 아파트 매매 실거래가와 부동산 법령을 근거로 답하는 질의응답 에이전트(개인 과제)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "psycopg[binary]>=3.3.10",
+    "python-dotenv>=1.2.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.pytest]
+testpaths = ["tests"]
+# -ra: 건너뛴 테스트와 그 이유를 끝에 모아 보여 준다(DB가 없어 건너뛴 것을 놓치지 않게).
+addopts = ["-ra"]

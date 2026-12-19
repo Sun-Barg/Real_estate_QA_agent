@@ -1,0 +1,101 @@
+"""테스트용 가짜 응답과 가짜 시계.
+
+XML의 단지명, 번지, 금액 등은 모두 가짜 값이다(결정 9). 모양만 기술문서 예제를 따른다.
+"""
+
+from __future__ import annotations
+
+from xml.sax.saxutils import escape
+
+FAKE_KEY = "FAKE+KEY/for=tests"  # 가짜 키. '+', '/', '='로 URL 인코딩을 시험한다.
+
+
+def make_item(**overrides: str | None) -> dict[str, str | None]:
+    """기술문서 예제와 같은 32개 항목을 가진 가짜 거래 하나. 값에 None을 주면 그 항목을 뺀다."""
+    item: dict[str, str | None] = {
+        "aptDong": " ",
+        "aptNm": "가상단지",
+        "aptSeq": "11110-0001",
+        "bonbun": "0001",
+        "bubun": "0002",
+        "buildYear": "2010",
+        "buyerGbn": "개인",
+        "cdealDay": " ",
+        "cdealType": " ",
+        "dealAmount": "12,000",
+        "dealDay": "15",
+        "dealMonth": "7",
+        "dealYear": "2024",
+        "dealingGbn": "중개거래",
+        "estateAgentSggNm": "서울 종로구",
+        "excluUseAr": "59.99",
+        "floor": "3",
+        "jibun": "1-2",
+        "landCd": "1",
+        "landLeaseholdGbn": "N",
+        "rgstDate": " ",
+        "roadNm": "가상로1길",
+        "roadNmBonbun": "00010",
+        "roadNmBubun": "00000",
+        "roadNmCd": "1234567",
+        "roadNmSeq": "01",
+        "roadNmSggCd": "11110",
+        "roadNmbCd": "0",
+        "sggCd": "11110",
+        "slerGbn": "개인",
+        "umdCd": "10100",
+        "umdNm": "가상동",
+    }
+    item.update(overrides)
+    return item
+
+
+def make_page(
+    items: list[dict[str, str | None]],
+    *,
+    total_count: int | None = None,
+    page_no: int = 1,
+    num_of_rows: int = 1000,
+    result_code: str = "000",
+    result_msg: str = "OK",
+) -> bytes:
+    """정상 응답 한 쪽. total_count를 주지 않으면 항목 수와 같게 둔다."""
+    rows = []
+    for item in items:
+        fields = "".join(f"<{tag}>{escape(value)}</{tag}>" for tag, value in item.items() if value is not None)
+        rows.append(f"<item>{fields}</item>")
+    total = len(items) if total_count is None else total_count
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<response><header><resultCode>{result_code}</resultCode><resultMsg>{result_msg}</resultMsg></header>"
+        f"<body><items>{''.join(rows)}</items><numOfRows>{num_of_rows}</numOfRows>"
+        f"<pageNo>{page_no}</pageNo><totalCount>{total}</totalCount></body></response>"
+    )
+    return xml.encode("utf-8")
+
+
+def gateway_error(code: str, auth_msg: str) -> bytes:
+    """공공데이터포털 관문의 오류 응답.
+
+    이 모양은 기술문서에 없다. 다른 공공데이터포털 API에서 쓰는 모양을 따른 추정이다.
+    """
+    return (
+        "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
+        f"<returnAuthMsg>{auth_msg}</returnAuthMsg><returnReasonCode>{code}</returnReasonCode>"
+        "</cmmMsgHeader></OpenAPI_ServiceResponse>"
+    ).encode("utf-8")
+
+
+class FakeTime:
+    """sleep을 부르면 시계가 그만큼 간다. 요청 간격 시험에 쓴다."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
