@@ -78,15 +78,20 @@ def make_page(
     return xml.encode("utf-8")
 
 
-def gateway_error(code: str, auth_msg: str) -> bytes:
+def gateway_error(code: str, err_msg: str, auth_msg: str = "가짜 오류 설명") -> bytes:
     """공공데이터포털 관문의 오류 응답.
 
-    이 모양은 기술문서에 없다. 다른 공공데이터포털 API에서 쓰는 모양을 따른 추정이다.
+    이 모양은 기술문서에 없다. 태그와 그 순서는 2026-12-21에 일부러 틀린 키로 받은 오류(30) 하나를
+    따른다(docs/design.md 변경 기록). 오류 이름은 errMsg에, 사람이 읽는 설명은 returnAuthMsg에 왔다.
+    한도 오류(22)는 받아 본 적이 없고, 같은 모양으로 온다고 가정한다.
     """
     return (
-        "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
-        f"<returnAuthMsg>{auth_msg}</returnAuthMsg><returnReasonCode>{code}</returnReasonCode>"
-        "</cmmMsgHeader></OpenAPI_ServiceResponse>"
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<OpenAPI_ServiceResponse>\n<cmmMsgHeader>\n"
+        f"  <errMsg>{escape(err_msg)}</errMsg>\n"
+        f"  <returnAuthMsg>{escape(auth_msg)}</returnAuthMsg>\n"
+        f"  <returnReasonCode>{escape(code)}</returnReasonCode>\n"
+        "</cmmMsgHeader>\n</OpenAPI_ServiceResponse>\n"
     ).encode("utf-8")
 
 

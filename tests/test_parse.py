@@ -172,8 +172,9 @@ def test_limit_codes_raise_limit_error(code: str) -> None:
 
 def test_gateway_key_error_is_api_error() -> None:
     with pytest.raises(ApiError) as caught:
-        parse_envelope(gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"))
+        parse_envelope(gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "가짜 설명: 등록되지 않은 키"))
     assert caught.value.code == "30"
+    assert caught.value.message == "가짜 설명: 등록되지 않은 키"  # 사람이 읽는 설명(returnAuthMsg)을 보인다
     assert not isinstance(caught.value, ApiLimitError)
 
 

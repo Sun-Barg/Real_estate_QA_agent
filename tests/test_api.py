@@ -163,6 +163,8 @@ def test_total_count_changing_between_pages_is_not_saved(make_client, tmp_path) 
     "response",
     [
         ok(gateway_error("22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR")),
+        # 22를 받아 본 적은 없다. 30이 HTTP 403으로 왔으므로, 상태가 200이 아니어도 본문의 코드로 가리는지 본다.
+        httpx.Response(403, content=gateway_error("22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR")),
         ok(make_page([], result_code="23", result_msg="LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR")),
         httpx.Response(429, content=b"Too Many Requests"),
     ],
@@ -179,6 +181,7 @@ def test_limit_error_stops_without_retry(make_client, tmp_path, response: httpx.
     "response",
     [
         ok(gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")),
+        httpx.Response(403, content=gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")),
         httpx.Response(500, content=b"Internal Server Error"),
     ],
 )
@@ -188,6 +191,19 @@ def test_other_errors_also_stop_without_retry(make_client, response: httpx.Respo
         client.fetch_unit(UNIT)
     assert not isinstance(caught.value, ApiLimitError)
     assert len(api.requests) == 1
+
+
+def test_gateway_error_is_read_from_body_even_with_http_403(make_client, tmp_path) -> None:
+    """2026-12-21에 틀린 키로 받은 관문 오류는 HTTP 403에 XML 본문이었다. HTTP 상태가 아니라 본문의 코드로 가린다."""
+    response = httpx.Response(403, content=gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"))
+    client, api = make_client([response])
+    with pytest.raises(ApiError) as caught:
+        client.fetch_unit(UNIT)
+    assert caught.value.code == "30"  # 'HTTP 403'이 아니다
+    assert "가짜 오류 설명" in caught.value.message
+    assert not isinstance(caught.value, ApiLimitError)
+    assert len(api.requests) == 1
+    assert not (tmp_path / "raw" / "11110" / "202407").exists()
 
 
 def test_network_error_stops(tmp_path, fake_time: FakeTime) -> None:
