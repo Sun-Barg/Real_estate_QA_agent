@@ -59,8 +59,8 @@ def test_single_space_means_empty() -> None:
     trade = only_trade(make_page([make_item()]))
     # 기술문서: 빈 값은 공백 한 칸으로 온다
     assert trade.cdeal_type is None
-    assert trade.cdeal_day_raw is None
-    assert trade.rgst_date_raw is None
+    assert trade.cdeal_day is None
+    assert trade.rgst_date is None
 
 
 def test_missing_optional_tag_is_none() -> None:
@@ -78,7 +78,36 @@ def test_apt_dong_is_not_kept() -> None:
 def test_cancelled_trade_keeps_mark() -> None:
     trade = only_trade(make_page([make_item(cdealType="O", cdealDay="24.08.01")]))
     assert trade.cdeal_type == "O"
-    assert trade.cdeal_day_raw == "24.08.01"  # 형식을 확인하기 전이라 글자 그대로
+    assert trade.cdeal_day == date(2024, 8, 1)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("24.09.30", date(2024, 9, 30)), ("00.01.01", date(2000, 1, 1)), ("99.12.31", date(2099, 12, 31))],
+)
+def test_two_digit_year_is_read_as_2000s(text: str, expected: date) -> None:
+    # 전체 적재(2026-12-19)에서 등기일자와 해제사유발생일은 모두 YY.MM.DD였다
+    assert only_trade(make_page([make_item(rgstDate=text)])).rgst_date == expected
+
+
+@pytest.mark.parametrize("tag", ["cdealDay", "rgstDate"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2024-09-30",
+        "24.9.30",
+        "24/09/30",
+        "240930",
+        "24.09.30.",
+        "\uff12\uff14.\uff10\uff19.\uff13\uff10",
+        "24.02.30",
+        "24.13.01",
+    ],
+)
+def test_other_date_shapes_stop_unit(tag: str, text: str) -> None:
+    # 모양이 다르거나(전각 숫자 포함) 없는 날짜면 그 단위를 넣지 않는다
+    with pytest.raises(DataFormatError, match=tag):
+        only_trade(make_page([make_item(**{tag: text})]))
 
 
 def test_unknown_cancel_value_stops_unit() -> None:

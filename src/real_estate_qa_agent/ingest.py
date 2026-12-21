@@ -220,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("%s", exc)
         return 1
     except psycopg.OperationalError as exc:
-        log.error("DB에 연결하지 못했습니다. docker compose up -d로 DB를 띄웠는지 확인하세요: %s", exc)
+        log.error("DB에 연결하지 못했습니다. docker compose up -d --wait로 DB를 띄웠는지 확인하세요: %s", exc)
         return 1
 
 

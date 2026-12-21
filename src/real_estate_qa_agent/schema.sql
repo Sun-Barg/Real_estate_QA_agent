@@ -1,5 +1,6 @@
 -- Real_estate_QA_agent v0.1 스키마.
 -- 몇 번을 실행해도 된다. 없는 표와 색인만 만들고, 뷰는 다시 만든다. 있는 표를 고치지는 않는다.
+-- 열이 다른 옛 apt_trade 표가 있으면 db.ensure_schema가 이 파일을 돌리기 전에 멈추고 알린다.
 -- 코드 값은 앞자리 0을 지키려고 text로 둔다(PostgreSQL 문서도 char(n)보다 text를 권한다).
 
 -- 지역(시군구). 적재 코드가 regions.py의 목록으로 채운다.
@@ -52,9 +53,9 @@ CREATE TABLE IF NOT EXISTS apt_trade (
     build_year          smallint,                                      -- buildYear 건축년도
     dealing_gbn         text,                                          -- dealingGbn 거래유형
     estate_agent_sgg_nm text,                                          -- estateAgentSggNm 중개사소재지
-    rgst_date_raw       text,                                          -- rgstDate 등기일자(형식 확인 전이라 받은 글자 그대로)
+    rgst_date           date,                                          -- rgstDate 등기일자('YY.MM.DD'를 20YY로 읽음)
     cdeal_type          text CHECK (cdeal_type IS NULL OR cdeal_type = 'O'),  -- cdealType 해제여부
-    cdeal_day_raw       text,                                          -- cdealDay 해제사유발생일(받은 글자 그대로)
+    cdeal_day           date,                                          -- cdealDay 해제사유발생일('YY.MM.DD'를 20YY로 읽음)
     sler_gbn            text,                                          -- slerGbn 매도자
     buyer_gbn           text,                                          -- buyerGbn 매수자
     land_leasehold_gbn  text                                           -- landLeaseholdGbn 토지임대부 아파트 여부

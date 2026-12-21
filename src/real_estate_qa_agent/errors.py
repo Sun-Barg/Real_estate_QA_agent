@@ -40,3 +40,7 @@ class CacheError(IngestError):
 
 class LoaderBusyError(IngestError):
     """다른 적재(load)가 같은 DB에서 돌고 있다."""
+
+
+class SchemaMismatchError(IngestError):
+    """DB에 있는 표의 열이 지금 코드(schema.sql)와 다르다. 스키마가 바뀐 뒤 옛 DB를 쓰는 경우다."""

@@ -3,15 +3,18 @@
 기준 문서: 「아파트 매매 실거래가 상세자료 기술문서」(공공데이터포털, 문서 저장일 2026-07-10)의
 '응답 메시지 명세'와 '요청/응답 메시지 예제'. 응답은 XML뿐이고 빈 값은 공백 한 칸으로 온다.
 
-기술문서에 없어 이 코드가 세운 가정(첫 적재에서 확인한다):
+기술문서에 없어 이 코드가 세운 가정. 2026-12-19 전체 적재(서울 25개 구, 계약월 2020-01 ~ 2026-10)에서
+관문 오류의 모양만 빼고 모두 맞았다(docs/design.md 변경 기록).
 - 정상 결과코드는 '000'이다. 다른 공공데이터 API가 쓰는 '00'도 정상으로 본다.
-- 공공데이터포털 관문이 내는 오류(한도 초과 22 등)는 <OpenAPI_ServiceResponse> 모양으로 온다.
+- 공공데이터포털 관문이 내는 오류(한도 초과 22 등)는 <OpenAPI_ServiceResponse> 모양으로 온다(받아 본 적 없음).
 - 해제여부(cdealType)는 해제된 거래에 'O', 아니면 빈 값이다. 다른 값이 오면 그 단위를 넣지 않는다.
-- 해제사유발생일(cdealDay)과 등기일자(rgstDate)는 형식을 모르므로 받은 글자 그대로 둔다.
+- 해제사유발생일(cdealDay)과 등기일자(rgstDate)는 'YY.MM.DD' 모양이고, 연도 두 자리는 2000년대로 읽는다.
+  다른 모양이거나 없는 날짜면 그 단위를 넣지 않는다.
 """
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable
 from dataclasses import astuple, dataclass, fields
@@ -67,9 +70,9 @@ class Trade:
     build_year: int | None
     dealing_gbn: str | None
     estate_agent_sgg_nm: str | None
-    rgst_date_raw: str | None
+    rgst_date: date | None
     cdeal_type: str | None
-    cdeal_day_raw: str | None
+    cdeal_day: date | None
     sler_gbn: str | None
     buyer_gbn: str | None
     land_leasehold_gbn: str | None
@@ -96,6 +99,18 @@ def _as_decimal(value: str) -> Decimal:
     return number
 
 
+_YYMMDD = re.compile(r"([0-9]{2})\.([0-9]{2})\.([0-9]{2})")
+
+
+def _as_yymmdd(value: str) -> date:
+    """'24.08.01' → date(2024, 8, 1). 다른 모양이거나 없는 날짜면 ValueError."""
+    match = _YYMMDD.fullmatch(value)
+    if match is None:
+        raise ValueError(value)
+    year, month, day = (int(part) for part in match.groups())
+    return date(2000 + year, month, day)
+
+
 # 그대로 옮기는 항목: (XML 항목, Trade 필드, 변환, 필수). 순서는 기술문서의 응답 메시지 명세를 따른다.
 _SIMPLE_FIELDS: tuple[tuple[str, str, Callable[[str], Any], bool], ...] = (
     ("umdCd", "umd_cd", _as_str, True),  # 법정동읍면동코드
@@ -117,10 +132,10 @@ _SIMPLE_FIELDS: tuple[tuple[str, str, Callable[[str], Any], bool], ...] = (
     ("buildYear", "build_year", _as_int, False),  # 건축년도
     ("aptSeq", "apt_seq", _as_str, True),  # 단지 일련번호. 거래 번호가 아니다.
     ("cdealType", "cdeal_type", _as_str, False),  # 해제여부
-    ("cdealDay", "cdeal_day_raw", _as_str, False),  # 해제사유발생일
+    ("cdealDay", "cdeal_day", _as_yymmdd, False),  # 해제사유발생일. 'YY.MM.DD'
     ("dealingGbn", "dealing_gbn", _as_str, False),  # 거래유형
     ("estateAgentSggNm", "estate_agent_sgg_nm", _as_str, False),  # 중개사소재지
-    ("rgstDate", "rgst_date_raw", _as_str, False),  # 등기일자
+    ("rgstDate", "rgst_date", _as_yymmdd, False),  # 등기일자. 'YY.MM.DD'
     ("slerGbn", "sler_gbn", _as_str, False),  # 매도자
     ("buyerGbn", "buyer_gbn", _as_str, False),  # 매수자
     ("landLeaseholdGbn", "land_leasehold_gbn", _as_str, False),  # 토지임대부 아파트 여부

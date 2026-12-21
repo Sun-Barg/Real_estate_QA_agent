@@ -1,11 +1,15 @@
-"""테스트용 가짜 응답과 가짜 시계.
+"""테스트용 가짜 응답, 가짜 단위, 가짜 시계.
 
 XML의 단지명, 번지, 금액 등은 모두 가짜 값이다(결정 9). 모양만 기술문서 예제를 따른다.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from xml.sax.saxutils import escape
+
+from real_estate_qa_agent.cache import CachedUnit, UnitKey, UnitMeta
+from real_estate_qa_agent.parse import Trade, item_to_trade, parse_envelope
 
 FAKE_KEY = "FAKE+KEY/for=tests"  # 가짜 키. '+', '/', '='로 URL 인코딩을 시험한다.
 
@@ -84,6 +88,27 @@ def gateway_error(code: str, auth_msg: str) -> bytes:
         f"<returnAuthMsg>{auth_msg}</returnAuthMsg><returnReasonCode>{code}</returnReasonCode>"
         "</cmmMsgHeader></OpenAPI_ServiceResponse>"
     ).encode("utf-8")
+
+
+FETCHED_AT = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+
+
+def items_for(key: UnitKey, n: int, **overrides: str | None) -> list[dict[str, str | None]]:
+    """key 단위(지역코드, 계약월)에 맞는 가짜 거래 n개. 단지 일련번호만 서로 다르다."""
+    year, month = key.deal_ym[:4], str(int(key.deal_ym[4:]))
+    return [
+        make_item(sggCd=key.lawd_cd, dealYear=year, dealMonth=month, aptSeq=f"{key.lawd_cd}-{i:04d}", **overrides)
+        for i in range(n)
+    ]
+
+
+def unit_with(key: UnitKey, items: list[dict[str, str | None]]) -> tuple[CachedUnit, list[Trade]]:
+    """가짜 원본 한 쪽으로 된 단위와, 그것을 읽은 거래들."""
+    page = make_page(items)
+    meta = UnitMeta(key.lawd_cd, key.deal_ym, FETCHED_AT, len(items), 1000, ("page_001.xml",))
+    unit = CachedUnit(meta=meta, pages=(page,))
+    trades = [item_to_trade(item, key, i) for i, item in enumerate(parse_envelope(page).items, start=1)]
+    return unit, trades
 
 
 class FakeTime:

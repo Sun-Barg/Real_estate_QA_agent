@@ -6,39 +6,21 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 import psycopg
 import pytest
-from fakes import make_item, make_page
+from fakes import items_for, unit_with
 
 from real_estate_qa_agent import db
-from real_estate_qa_agent.cache import CachedUnit, UnitKey, UnitMeta
+from real_estate_qa_agent.cache import UnitKey
 from real_estate_qa_agent.config import load_settings
-from real_estate_qa_agent.errors import LoaderBusyError
-from real_estate_qa_agent.parse import TRADE_COLUMNS, Trade, item_to_trade, parse_envelope
+from real_estate_qa_agent.errors import LoaderBusyError, SchemaMismatchError
+from real_estate_qa_agent.parse import TRADE_COLUMNS
 from real_estate_qa_agent.regions import SEOUL_GU
 
 SQL_EXAMPLES = Path(__file__).resolve().parents[1] / "sql" / "examples"
-FETCHED_AT = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
-
-
-def unit_with(key: UnitKey, items: list[dict[str, str | None]]) -> tuple[CachedUnit, list[Trade]]:
-    """가짜 원본 한 쪽으로 된 단위와, 그것을 읽은 거래들."""
-    page = make_page(items)
-    meta = UnitMeta(key.lawd_cd, key.deal_ym, FETCHED_AT, len(items), 1000, ("page_001.xml",))
-    unit = CachedUnit(meta=meta, pages=(page,))
-    trades = [item_to_trade(item, key, i) for i, item in enumerate(parse_envelope(page).items, start=1)]
-    return unit, trades
-
-
-def items_for(key: UnitKey, n: int, **overrides: str | None) -> list[dict[str, str | None]]:
-    year, month = key.deal_ym[:4], str(int(key.deal_ym[4:]))
-    return [
-        make_item(sggCd=key.lawd_cd, dealYear=year, dealMonth=month, aptSeq=f"{key.lawd_cd}-{i:04d}", **overrides)
-        for i in range(n)
-    ]
 
 
 def count(conn: psycopg.Connection, query: str, params: tuple = ()) -> int:
@@ -79,6 +61,30 @@ def test_values_round_trip(conn: psycopg.Connection) -> None:
         "SELECT deal_amount_manwon, exclu_use_ar::text, floor, deal_date, bonbun FROM apt_trade"
     ).fetchone()
     assert row == (135500, "84.9876", -1, date(2024, 7, 15), "0001")
+
+
+def test_dates_are_stored_as_date(conn: psycopg.Connection) -> None:
+    items = items_for(A, 2)
+    items[0]["rgstDate"] = "24.09.30"
+    items[1]["cdealType"] = "O"
+    items[1]["cdealDay"] = "24.08.01"
+    db.replace_unit(conn, *unit_with(A, items))
+    rows = conn.execute(
+        "SELECT rgst_date, cdeal_day, pg_typeof(rgst_date)::text, pg_typeof(cdeal_day)::text "
+        "FROM apt_trade ORDER BY apt_seq"
+    ).fetchall()
+    assert rows == [(date(2024, 9, 30), None, "date", "date"), (None, date(2024, 8, 1), "date", "date")]
+
+
+def test_old_trade_table_is_refused_before_schema(conn: psycopg.Connection) -> None:
+    # 날짜 열을 바꾸기 전(2026-12-19 첫 커밋)의 표를 흉내 낸다
+    conn.execute("ALTER TABLE apt_trade RENAME COLUMN rgst_date TO rgst_date_raw")
+    with pytest.raises(SchemaMismatchError) as caught:
+        db.ensure_schema(conn, SEOUL_GU)
+    message = str(caught.value)
+    assert "없는 열: rgst_date" in message
+    assert "코드에 없는 열: rgst_date_raw" in message
+    assert "docker compose down -v" in message
 
 
 def test_same_unit_twice_leaves_one_copy(conn: psycopg.Connection) -> None:
@@ -164,6 +170,7 @@ def test_example_sql_runs(conn: psycopg.Connection, path: Path) -> None:
     items = items_for(A, 2)
     items[0]["cdealType"] = "O"
     items[0]["cdealDay"] = "24.08.01"
+    items[1]["rgstDate"] = "24.09.30"
     db.replace_unit(conn, *unit_with(A, items))
     db.replace_unit(conn, *unit_with(C, items_for(C, 1)))
     rows = conn.execute(path.read_text(encoding="utf-8")).fetchall()
