@@ -6,6 +6,8 @@
 - 어떤 오류에도 재시도하지 않는다. 한도 오류(22, 23)는 ApiLimitError로 알린다.
 - 한 번 실행에 보낼 요청 수에 상한을 둔다(하루 한도 10,000보다 아래).
 - 인증키는 URL에만 실리고, 오류 메시지에 들어갈 글자는 모두 redact()를 거친다.
+- 오류로 끝난 응답은 HTTP 상태, 머리, 본문을 인증키를 가린 채 data/raw/_errors/에 남긴다. 한도 오류(22, 23)는
+  받아 본 적이 없어 실제 모양을 모른다. 일부러 한도를 넘겨 보지 않고, 받게 되면 그때의 원문이 남게 한 것이다.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import httpx
 
 from .cache import CachedUnit, RawCache, UnitKey
 from .errors import ApiError, ApiLimitError, DataFormatError, MissingKeyError, RequestBudgetError
-from .logs import redact
+from .logs import MASK, redact
 from .parse import Envelope, parse_envelope
 
 BASE_URL = "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev"
@@ -30,6 +32,10 @@ DEFAULT_ROWS_PER_PAGE = 1000
 DEFAULT_INTERVAL_S = 1.0
 DEFAULT_MAX_REQUESTS = 9000
 TIMEOUT_S = 30.0
+# 오류 응답 기록에 남기는 본문 글자 수의 상한. 2026-12-21에 받은 관문 오류는 286 B였다.
+MAX_ERROR_BODY_CHARS = 20_000
+# 값을 남기지 않는 응답 머리. 인증키는 아니지만 세션을 가리키는 값이 올 수 있다.
+_MASKED_HEADERS = frozenset({"set-cookie", "cookie", "authorization", "proxy-authorization"})
 
 
 def normalize_service_key(raw: str | None) -> str | None:
@@ -153,21 +159,64 @@ class RtmsClient:
         try:
             envelope = parse_envelope(body)
         except ApiError as exc:
-            raise type(exc)(exc.code, redact(f"{key} {page_no}쪽: {exc.message}", [self._key])) from None
+            saved = self._save_error_response(key, page_no, response)
+            message = redact(f"{key} {page_no}쪽(HTTP {status}): {exc.message}", [self._key])
+            raise type(exc)(exc.code, f"{message}. {saved}") from None
         except DataFormatError as exc:
+            saved = self._save_error_response(key, page_no, response)
             snippet = self._snippet(body)
             if status == 429:
                 raise ApiLimitError(
-                    "HTTP 429", f"{key} {page_no}쪽: 요청이 너무 많다는 응답입니다: {snippet}"
+                    "HTTP 429", f"{key} {page_no}쪽: 요청이 너무 많다는 응답입니다: {snippet}. {saved}"
                 ) from None
             if status != 200:
-                raise ApiError(f"HTTP {status}", f"{key} {page_no}쪽: {snippet}") from None
-            raise DataFormatError(f"{key} {page_no}쪽: {exc}") from None
+                raise ApiError(f"HTTP {status}", f"{key} {page_no}쪽: {snippet}. {saved}") from None
+            raise DataFormatError(f"{key} {page_no}쪽: {exc}. {saved}") from None
         if status != 200:
-            raise ApiError(f"HTTP {status}", f"{key} {page_no}쪽: 정상 응답 모양인데 HTTP 상태가 200이 아닙니다")
+            saved = self._save_error_response(key, page_no, response)
+            raise ApiError(
+                f"HTTP {status}", f"{key} {page_no}쪽: 정상 응답 모양인데 HTTP 상태가 200이 아닙니다. {saved}"
+            )
         if envelope.page_no is not None and envelope.page_no != page_no:
             raise DataFormatError(f"{key}: {page_no}쪽을 요청했는데 {envelope.page_no}쪽이 왔습니다")
         return body, envelope
+
+    def _save_error_response(self, key: UnitKey, page_no: int, response: httpx.Response) -> str:
+        """오류로 끝난 응답의 원문을 data/raw/_errors/에 남기고, 오류 메시지에 붙일 한 문장을 돌려준다.
+
+        남기는 것은 HTTP 상태, 응답 머리, 본문이다. 인증키는 본문과 머리에서 가리고, 요청 주소의 serviceKey는
+        적지 않는다. 남기지 못해도 원래 오류를 가리지 않게 여기서 예외를 올리지 않는다.
+        """
+        secrets = [self._key]
+        text = redact(response.text, secrets)
+        now = self._now()
+        record: dict[str, object] = {
+            "captured_at": now.isoformat(),
+            "request": {
+                "url": BASE_URL,
+                "LAWD_CD": key.lawd_cd,
+                "DEAL_YMD": key.deal_ym,
+                "pageNo": page_no,
+                "numOfRows": self._rows,
+            },
+            "http_status": response.status_code,
+            "reason_phrase": response.reason_phrase,
+            "http_version": response.http_version,
+            "headers": [
+                [name, MASK if name.lower() in _MASKED_HEADERS else redact(value, secrets)]
+                for name, value in response.headers.items()
+            ],
+            "body_bytes": len(response.content),
+            "body_text": text[:MAX_ERROR_BODY_CHARS],
+            "body_truncated": len(text) > MAX_ERROR_BODY_CHARS,
+            "note": "인증키는 ***로 가렸고 요청의 serviceKey는 적지 않았다. 쿠키와 인증 머리의 값도 가렸다.",
+        }
+        name = f"{now:%Y%m%dT%H%M%S}Z_{key.lawd_cd}_{key.deal_ym}_p{page_no:03d}.json"
+        try:
+            path = self._cache.write_error(name, record)
+        except OSError as exc:
+            return f"응답 원문은 남기지 못했습니다({type(exc).__name__})"
+        return f"응답 원문을 {path.as_posix()}에 남겼습니다(인증키는 가렸습니다)"
 
     def _snippet(self, body: bytes, limit: int = 200) -> str:
         text = " ".join(body.decode("utf-8", errors="replace").split())

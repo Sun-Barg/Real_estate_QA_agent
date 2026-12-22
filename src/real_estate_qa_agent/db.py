@@ -16,7 +16,7 @@ from psycopg import sql
 
 from .cache import CachedUnit
 from .config import DbSettings
-from .errors import LoaderBusyError, SchemaMismatchError
+from .errors import DbLocaleError, LoaderBusyError, SchemaMismatchError
 from .parse import TRADE_COLUMNS, Trade
 from .regions import Region
 
@@ -32,8 +32,43 @@ _INSERT_TRADE = sql.SQL("INSERT INTO apt_trade (load_id, {columns}) VALUES ({pla
 )
 
 
+# DB의 기본 정렬 규칙으로 정한 것: (제공자, 로캘). 'b'는 PostgreSQL에 내장된 제공자다(17부터 있다).
+# docker-compose.yml의 POSTGRES_INITDB_ARGS가 DB를 처음 만들 때 이렇게 정한다.
+EXPECTED_DB_LOCALE = ("b", "C.UTF-8")
+_LOCALE_PROVIDERS = {"b": "builtin", "c": "libc", "i": "icu"}
+
+
 def connect(settings: DbSettings) -> psycopg.Connection:
     return psycopg.connect(**settings.connect_kwargs(), autocommit=True)
+
+
+def db_locale(conn: psycopg.Connection) -> tuple[str, str]:
+    """이 DB의 기본 정렬 규칙을 (제공자, 로캘)로 돌려준다. libc 제공자는 로캘이 datcollate에 있다."""
+    provider, locale, collate = conn.execute(
+        "SELECT datlocprovider, datlocale, datcollate FROM pg_database WHERE datname = current_database()"
+    ).fetchone()
+    return provider, locale if locale is not None else collate
+
+
+def check_db_locale(conn: psycopg.Connection) -> None:
+    """DB의 기본 정렬 규칙이 내장 C.UTF-8이 아니면 멈추고 할 일을 알린다.
+
+    이미지 기본값(libc en_US.utf8, glibc 2.41)으로 만든 DB는 한글을 글자 수가 적은 것부터 정렬한다
+    ('중구'가 '강남구'보다 앞이고, '탑' < '가람'이 참이다). 이름순 정렬과 글자 비교의 결과가 달라지고,
+    단지명 37만 행을 정렬하는 쿼리가 8초를 넘었다(내장 C.UTF-8로 만든 DB에서는 0.12초, 2026-12-22,
+    v0.1 데이터, 클라우드 컨테이너). 정렬 규칙은 DB를 만들 때 정해지므로 고치려면 DB를 다시 만든다.
+    """
+    found = db_locale(conn)
+    if found == EXPECTED_DB_LOCALE:
+        return
+    provider, locale = found
+    raise DbLocaleError(
+        f"DB의 글자 정렬 규칙이 {_LOCALE_PROVIDERS.get(provider, provider)} {locale}입니다. "
+        "이 과제는 PostgreSQL에 내장된 C.UTF-8로 만든 DB를 씁니다(이미지 기본값은 한글을 글자 수가 적은 것부터 "
+        "정렬합니다). docker-compose.yml이 DB를 그렇게 만들도록 바뀌었으니, docker compose down -v로 DB를 지우고 "
+        "docker compose up -d --wait로 다시 띄운 뒤 load를 돌리세요. 행은 data/raw/의 저장본에서 다시 만들어지고 "
+        "API에 다시 요청하지 않습니다."
+    )
 
 
 def schema_sql() -> str:
@@ -73,8 +108,12 @@ def check_trade_table(conn: psycopg.Connection) -> None:
 
 
 def ensure_schema(conn: psycopg.Connection, regions: Sequence[Region]) -> None:
-    """스키마를 만들고 지역 표를 채운다. 몇 번을 불러도 된다. 옛 표가 있으면 SchemaMismatchError."""
+    """스키마를 만들고 지역 표를 채운다. 몇 번을 불러도 된다.
+
+    정렬 규칙이 다른 DB면 DbLocaleError, 열이 다른 옛 표가 있으면 SchemaMismatchError로 멈춘다.
+    """
     with conn.transaction():
+        check_db_locale(conn)
         check_trade_table(conn)
         conn.execute(schema_sql())
         with conn.cursor() as cur:

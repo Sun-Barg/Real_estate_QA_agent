@@ -1,10 +1,13 @@
-"""넣기(DB) 시험: 스키마, 단위째 바꿔 넣기, 실패하면 그대로, 해제 건 뷰, 동시 적재 막기.
+"""넣기(DB) 시험: 스키마, 단위째 바꿔 넣기, 실패하면 그대로, 해제 건 뷰, 동시 적재 막기, 글자 정렬 규칙.
 
-임시 스키마 안에서만 돈다(conftest.py의 db_conn).
+임시 스키마 안에서만 돈다(conftest.py의 db_conn). 정렬 규칙이 다른 DB를 알아보는 시험 하나만 임시 데이터베이스
+(reqa_test_locale_...)를 만들었다가 지운다.
 """
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -12,11 +15,12 @@ from pathlib import Path
 import psycopg
 import pytest
 from fakes import items_for, unit_with
+from psycopg import sql
 
 from real_estate_qa_agent import db
 from real_estate_qa_agent.cache import UnitKey
 from real_estate_qa_agent.config import load_settings
-from real_estate_qa_agent.errors import LoaderBusyError, SchemaMismatchError
+from real_estate_qa_agent.errors import DbLocaleError, LoaderBusyError, SchemaMismatchError
 from real_estate_qa_agent.parse import TRADE_COLUMNS
 from real_estate_qa_agent.regions import SEOUL_GU
 
@@ -178,3 +182,55 @@ def test_example_sql_runs(conn: psycopg.Connection, path: Path) -> None:
         assert rows == []  # 점검 쿼리: 맞으면 0행
     else:
         assert rows
+
+
+# ---- 글자 정렬 규칙(2026-12-22에 내장 C.UTF-8로 정함)
+
+KOREAN_WORDS = ["중구", "강남구", "탑", "가람"]
+
+
+def sorted_by_db(conn: psycopg.Connection, words: list[str]) -> list[str]:
+    return conn.execute("SELECT array_agg(w ORDER BY w) FROM unnest(%s::text[]) AS w", (words,)).fetchone()[0]
+
+
+def test_database_uses_the_builtin_c_utf8_locale(db_conn: psycopg.Connection) -> None:
+    assert db.db_locale(db_conn) == db.EXPECTED_DB_LOCALE == ("b", "C.UTF-8")
+    db.check_db_locale(db_conn)
+
+
+def test_korean_sorts_in_dictionary_order(db_conn: psycopg.Connection) -> None:
+    assert sorted_by_db(db_conn, KOREAN_WORDS) == ["가람", "강남구", "중구", "탑"]
+
+
+@pytest.fixture
+def image_default_db(db_conn: psycopg.Connection) -> Iterator[psycopg.Connection]:
+    """이미지 기본값이던 정렬 규칙(libc en_US.utf8)으로 만든 임시 데이터베이스. 끝나면 지운다.
+
+    적재 계정이 데이터베이스를 만들 수 있어야 한다(Compose가 만든 계정은 superuser다).
+    """
+    name = f"reqa_test_locale_{uuid.uuid4().hex[:10]}"
+    quoted = sql.Identifier(name)
+    db_conn.execute(
+        sql.SQL("CREATE DATABASE {} TEMPLATE template0 LOCALE_PROVIDER libc LOCALE 'en_US.utf8'").format(quoted)
+    )
+    try:
+        kwargs = {**load_settings().db.connect_kwargs(), "dbname": name}
+        with psycopg.connect(**kwargs, autocommit=True) as conn:
+            yield conn
+    finally:
+        db_conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(quoted))
+
+
+def test_database_made_with_the_image_default_is_refused(image_default_db: psycopg.Connection) -> None:
+    conn = image_default_db
+    assert db.db_locale(conn) == ("c", "en_US.utf8")
+    with pytest.raises(DbLocaleError) as caught:
+        db.ensure_schema(conn, SEOUL_GU)
+    message = str(caught.value)
+    assert "libc en_US.utf8" in message and "docker compose down -v" in message
+    assert db.table_columns(conn, "apt_trade") == []  # 표를 만들기 전에 멈췄다
+
+    # 규칙을 바꾼 이유: 이 규칙은 한글을 글자 수가 적은 것부터 놓는다(이 이미지의 glibc에서 본 것).
+    ordered = sorted_by_db(conn, KOREAN_WORDS)
+    assert ordered.index("중구") < ordered.index("강남구")
+    assert ordered.index("탑") < ordered.index("가람")

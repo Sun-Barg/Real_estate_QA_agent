@@ -1,0 +1,255 @@
+"""run_sql 도구 시험: 읽기 전용, 언제나 ROLLBACK, 시간 제한, 행 수와 글자 수의 상한, 오류를 글로 돌려주기.
+
+DB가 실제로 거절하는지를 보는 시험이라 임시 스키마와 임시 읽기 전용 계정으로 돈다(conftest.py의 agent_db).
+표의 값은 fakes.py의 가짜 거래다.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import date
+from decimal import Decimal
+
+import psycopg
+import pytest
+from conftest import AgentDb
+from fakes import items_for, unit_with
+
+from real_estate_qa_agent import db
+from real_estate_qa_agent.cache import UnitKey
+from real_estate_qa_agent.sqltool import TOOL_NAME, SqlLimits, SqlResult, SqlTool, _to_cell, tool_spec
+
+UNIT = UnitKey("11110", "202407")
+
+
+@pytest.fixture
+def loaded(agent_db: AgentDb) -> AgentDb:
+    """가짜 거래 5건(1건은 해제)이 든 임시 스키마."""
+    items = items_for(UNIT, 5)
+    items[0].update(cdealType="O", cdealDay="24.08.01")
+    db.replace_unit(agent_db.owner, *unit_with(UNIT, items))
+    return agent_db
+
+
+@pytest.fixture
+def tool(loaded: AgentDb) -> SqlTool:
+    return SqlTool(loaded.agent)
+
+
+def test_select_returns_columns_and_rows(tool: SqlTool) -> None:
+    result = tool.run(
+        "SELECT apt_nm, deal_amount_manwon, exclu_use_ar, deal_date, cdeal_type, floor > 0 AS above_ground "
+        "FROM apt_trade ORDER BY trade_id LIMIT 2"
+    )
+    assert result.ok and not result.truncated
+    assert result.columns == ("apt_nm", "deal_amount_manwon", "exclu_use_ar", "deal_date", "cdeal_type", "above_ground")
+    # 정수는 정수로, numeric은 실수로, 날짜는 글자로, 빈 값은 None으로, 참거짓은 그대로 온다.
+    assert result.rows[0] == ("가상단지", 12000, 59.99, "2024-07-15", "O", True)
+    assert result.rows[1] == ("가상단지", 12000, 59.99, "2024-07-15", None, True)
+
+
+def test_view_leaves_out_cancelled(tool: SqlTool) -> None:
+    assert tool.run("SELECT count(*) FROM apt_trade").rows == ((5,),)
+    assert tool.run("SELECT count(*) FROM apt_trade_not_cancelled").rows == ((4,),)
+
+
+def test_percent_sign_in_query_is_not_a_placeholder(tool: SqlTool) -> None:
+    assert tool.run("SELECT count(*) FROM apt_trade WHERE apt_nm LIKE '%단지%'").rows == ((5,),)
+
+
+def test_rows_beyond_the_limit_are_cut_and_reported(loaded: AgentDb) -> None:
+    tool = SqlTool(loaded.agent, SqlLimits(max_rows=3))
+    result = tool.run("SELECT trade_id FROM apt_trade ORDER BY trade_id")
+    assert result.truncated and len(result.rows) == 3
+    payload = json.loads(result.to_model_text())
+    assert payload["truncated"] is True and payload["row_count"] == 3
+    assert "3행" in payload["notes"][0]
+
+    exact = tool.run("SELECT trade_id FROM apt_trade ORDER BY trade_id LIMIT 3")
+    assert not exact.truncated and exact.notes == ()  # 딱 상한만큼이면 잘린 것이 아니다
+
+
+def test_long_cells_are_clipped(loaded: AgentDb) -> None:
+    tool = SqlTool(loaded.agent, SqlLimits(max_cell_chars=10))
+    result = tool.run("SELECT repeat('가', 5000) AS long_text, 'short' AS short_text")
+    assert result.rows[0] == ("가" * 10 + "…(잘림)", "short")
+    assert result.clipped_cells == 1 and "10자" in result.notes[0]
+
+
+def test_oversized_result_is_refused_as_a_whole(loaded: AgentDb) -> None:
+    tool = SqlTool(loaded.agent, SqlLimits(max_result_chars=200))
+    result = tool.run("SELECT repeat('x', 150) AS a, repeat('y', 150) AS b")
+    assert not result.ok and result.rows == ()
+    assert "상한 200자" in result.error
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "INSERT INTO apt_trade (apt_nm) VALUES ('x')",
+        "UPDATE apt_trade SET apt_nm = 'x'",
+        "DELETE FROM apt_trade",
+        "WITH gone AS (DELETE FROM apt_trade RETURNING 1) SELECT count(*) FROM gone",
+        "SELECT 1; SELECT 2",
+        "SELECT 1; DELETE FROM apt_trade",
+        "SET statement_timeout = 0",
+        "EXPLAIN SELECT 1",
+        "CREATE TEMP TABLE t (x int)",
+        "COMMIT",
+        "SELECT * FROM apt_trade FOR UPDATE",
+        "SELECT * FROM load_log",
+    ],
+)
+def test_statements_other_than_one_select_come_back_as_errors(tool: SqlTool, loaded: AgentDb, query: str) -> None:
+    result = tool.run(query)
+    assert not result.ok and result.error and result.sqlstate
+    assert json.loads(result.to_model_text()) == {"error": result.error, "sqlstate": result.sqlstate}
+    # 표는 그대로이고, 같은 연결로 다음 쿼리가 된다.
+    assert loaded.owner.execute("SELECT count(*), count(DISTINCT apt_nm) FROM apt_trade").fetchone() == (5, 1)
+    assert tool.run("SELECT 1 AS one").rows == ((1,),)
+
+
+def test_each_call_runs_in_a_read_only_transaction(tool: SqlTool) -> None:
+    assert tool.run("SELECT current_setting('transaction_read_only')").rows == (("on",),)
+
+
+def test_read_only_refuses_a_write_that_privileges_allow(tool: SqlTool, loaded: AgentDb) -> None:
+    """②(읽기 전용)가 ①(계정의 권한)과 따로 막는 것이 있다.
+
+    커서는 SELECT만 받으므로 쓰기는 함수 호출로만 시도할 수 있다. large object를 만드는 함수는 PUBLIC에 열려 있어
+    SELECT만 가진 계정도 부를 수 있다. 도구 밖에서는 되고(남지 않게 되돌린다), 도구 안에서는 거절된다.
+    """
+    write = "SELECT lo_from_bytea(0, 'x'::bytea) > 0"
+    with loaded.agent.transaction(force_rollback=True):
+        assert loaded.agent.execute(write).fetchone() == (True,)
+    assert tool.run(write).sqlstate == "25006"  # read_only_sql_transaction
+
+
+def test_read_only_holds_for_an_account_that_may_write(loaded: AgentDb) -> None:
+    """계정의 권한이 잘못 넓어져도 ②는 남는다. 무엇이든 쓸 수 있는 적재 계정의 연결로 도구를 돌려 본다.
+
+    nextval은 ROLLBACK으로 되돌아가지 않는 쓰기라서, 언제나 ROLLBACK하는 것만으로는 막지 못한다.
+    """
+    tool = SqlTool(loaded.owner)
+    sequence = "pg_get_serial_sequence('apt_trade', 'trade_id')::regclass"
+    before = loaded.owner.execute(f"SELECT pg_sequence_last_value({sequence})").fetchone()
+    assert tool.run(f"SELECT nextval({sequence})").sqlstate == "25006"
+    assert tool.run("SELECT trade_id FROM apt_trade FOR UPDATE").sqlstate == "25006"
+    assert loaded.owner.execute(f"SELECT pg_sequence_last_value({sequence})").fetchone() == before
+
+
+def test_other_table_is_refused_by_privilege(tool: SqlTool) -> None:
+    result = tool.run("SELECT count(*) FROM load_log")
+    assert result.sqlstate == "42501"  # insufficient_privilege
+
+
+def test_slow_query_is_cancelled(loaded: AgentDb) -> None:
+    tool = SqlTool(loaded.agent, SqlLimits(statement_timeout_ms=200))
+    result = tool.run("SELECT pg_sleep(5)")
+    assert result.sqlstate == "57014"  # query_canceled
+    assert result.elapsed_s < 2.0
+    assert tool.run("SELECT 1 AS one").ok
+
+
+def test_query_cannot_lift_its_own_timeout(loaded: AgentDb) -> None:
+    tool = SqlTool(loaded.agent, SqlLimits(statement_timeout_ms=200))
+    result = tool.run("SELECT set_config('statement_timeout', '0', false), pg_sleep(5)")
+    assert result.sqlstate == "57014"
+    assert result.elapsed_s < 2.0
+
+
+def test_session_settings_do_not_outlive_the_call(tool: SqlTool, loaded: AgentDb) -> None:
+    before = loaded.agent.execute("SELECT current_setting('work_mem'), current_setting('search_path')").fetchone()
+    changed = tool.run("SELECT set_config('work_mem', '1GB', false), set_config('search_path', 'pg_catalog', false)")
+    assert changed.ok
+    after = loaded.agent.execute("SELECT current_setting('work_mem'), current_setting('search_path')").fetchone()
+    assert after == before
+    assert tool.run("SELECT count(*) FROM apt_trade").ok  # search_path가 그대로라 표를 찾는다
+
+
+def test_every_call_ends_outside_a_transaction(tool: SqlTool, loaded: AgentDb) -> None:
+    for query in ("SELECT 1", "SELECT no_such_column FROM apt_trade"):
+        tool.run(query)
+        assert loaded.agent.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+
+
+def test_session_advisory_lock_is_released_after_the_call(tool: SqlTool, loaded: AgentDb) -> None:
+    lock_id = uuid.uuid4().int % 2**31
+    assert tool.run(f"SELECT pg_advisory_lock({lock_id})").ok
+    # 풀리지 않았다면 다른 연결(적재 계정)이 같은 번호를 잡지 못한다.
+    assert loaded.owner.execute("SELECT pg_try_advisory_lock(%s)", (lock_id,)).fetchone()[0] is True
+    loaded.owner.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
+
+
+def test_lost_connection_is_raised_not_reported_as_a_query_error(loaded: AgentDb) -> None:
+    conn = loaded.connect_agent()
+    tool = SqlTool(conn)
+    pid = conn.info.backend_pid
+    loaded.owner.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    with pytest.raises(psycopg.OperationalError):
+        tool.run("SELECT 1")
+    assert conn.closed
+
+
+def test_tool_needs_an_autocommit_connection(loaded: AgentDb) -> None:
+    conn = loaded.connect_agent()
+    try:
+        conn.autocommit = False
+        with pytest.raises(ValueError, match="autocommit"):
+            SqlTool(conn)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        (True, True),
+        (7, 7),
+        (1.5, 1.5),
+        (float("nan"), "nan"),
+        (Decimal("84.9800"), 84.98),
+        (Decimal("12000"), 12000),
+        (Decimal("NaN"), "NaN"),
+        (date(2024, 7, 15), "2024-07-15"),
+        (["a", 1], '["a", 1]'),
+        ("글자", "글자"),
+    ],
+)
+def test_cell_conversion(value: object, expected: object) -> None:
+    cell, clipped = _to_cell(value, 200)
+    assert cell == expected and type(cell) is type(expected)
+    assert clipped is False
+
+
+def test_model_text_is_json_with_types() -> None:
+    result = SqlResult(query="q", columns=("이름", "값"), rows=(("가", 1), ("나", None)), notes=("메모",))
+    assert json.loads(result.to_model_text()) == {
+        "columns": ["이름", "값"],
+        "rows": [["가", 1], ["나", None]],
+        "row_count": 2,
+        "truncated": False,
+        "notes": ["메모"],
+    }
+    assert "가" in result.to_model_text()  # 한글을 \\u로 바꾸지 않는다
+
+
+def test_tool_spec_states_the_real_limits() -> None:
+    limits = SqlLimits(statement_timeout_ms=3_000, max_rows=7, max_calls=4, max_cell_chars=33)
+    spec = tool_spec(limits)
+    assert spec["name"] == TOOL_NAME and spec["strict"] is True
+    for text in ("3초", "7행", "4번", "33자"):
+        assert text in spec["description"]
+    assert spec["input_schema"] == {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "실행할 SELECT 문 하나"}},
+        "required": ["query"],
+        "additionalProperties": False,
+    }
+
+
+def test_default_limits_are_the_decided_starting_values() -> None:
+    limits = SqlLimits()
+    assert (limits.statement_timeout_ms, limits.max_rows, limits.max_calls) == (5_000, 50, 6)

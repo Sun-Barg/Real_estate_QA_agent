@@ -1,32 +1,95 @@
 """테스트 공용 fixture.
 
-- 테스트는 실제 API에 나가지 않는다. 진짜 네트워크를 쓰려 하면 _no_real_network가 막는다.
-- 가짜 응답과 가짜 시계는 fakes.py에 있다.
+- 테스트는 실제 API에 나가지 않는다. 진짜 네트워크를 쓰려 하면 _no_real_network가 막는다. 공공데이터포털 쪽
+  (httpx), Claude API 쪽(anthropic SDK가 쓰는 httpx2), LangSmith 쪽(langsmith가 쓰는 requests)을 모두 막는다.
+  LangSmith로는 보내지 않기로 했지만(결정 11), 그 차단이 깨졌을 때 테스트의 가짜 질문이 밖으로 나가지 않게 한다.
+- 가짜 응답과 가짜 시계는 fakes.py에, 가짜 모델과 가짜 Claude API는 fake_model.py에 있다.
 - DB 테스트는 .env의 PostgreSQL에 임시 스키마를 만들어 돌고 끝나면 지운다. 기존 표는 건드리지 않는다.
   DB에 연결하지 못하면 건너뛴다. REQA_REQUIRE_DB=1이면 건너뛰지 않고 실패한다.
+- 에이전트 테스트는 그 임시 스키마에 임시 읽기 전용 계정(reqa_test_agent_...)을 만들어 쓰고 끝나면 지운다.
+  계정을 만들려면 .env의 적재 계정이 계정을 만들 수 있어야 한다(Compose가 만든 계정은 superuser다).
+  테스트가 중간에 강제로 끝나면 이 이름의 계정이 남을 수 있다. 남아도 권한은 지워진 임시 스키마의 것뿐이다.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 import httpx
+import httpx2
 import psycopg
 import pytest
-from fakes import FakeTime
+import requests
+from fakes import FAKE_MODEL_KEY, FakeTime
+from langsmith import utils as langsmith_utils
 from psycopg import sql
 
+from real_estate_qa_agent import db
 from real_estate_qa_agent.config import load_settings
+from real_estate_qa_agent.regions import SEOUL_GU
+from real_estate_qa_agent.role import ensure_agent_role
 
 
 @pytest.fixture(autouse=True)
 def _no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(self: object, request: httpx.Request) -> httpx.Response:
+    def refuse(self: object, request: httpx.Request | httpx2.Request) -> httpx.Response:
         raise RuntimeError(f"테스트에서 실제 네트워크를 쓰려고 했습니다: {request.url.host}")
 
+    def refuse_requests(self: object, request: requests.PreparedRequest, **kwargs: object) -> requests.Response:
+        raise RuntimeError(f"테스트에서 실제 네트워크를 쓰려고 했습니다: {request.url}")
+
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", refuse_requests)
+
+
+def _forget_langsmith_env() -> None:
+    """langsmith가 기억해 둔 환경 변수 값을 지운다.
+
+    langsmith는 환경 변수를 처음 읽은 값으로 기억한다(get_env_var의 lru_cache, 0.18.2에서 봄). 지우지 않으면 추적을
+    일부러 켜 보는 시험 하나가 읽은 값이 남아, 그 뒤의 시험들이 추적이 켜진 채로 돈다.
+    """
+    getattr(langsmith_utils.get_env_var, "cache_clear", lambda: None)()
+
+
+@pytest.fixture(autouse=True)
+def _fake_model_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """모델 API와 추적에 관한 환경 변수를 테스트용으로 맞춘다.
+
+    환경 변수가 .env보다 먼저라서, PC의 .env에 실제 모델 키가 있어도 테스트 안의 load_settings()는 가짜 키를
+    읽는다. 요청 주소를 바꾸는 변수와 LangSmith 추적 설정은 지운다(그것들을 일부러 켜 보는 시험은 따로 한다).
+    """
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_MODEL_KEY)
+    for name in (
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_API_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "LANGSMITH_TRACING",
+        "LANGSMITH_TRACING_V2",
+        "LANGCHAIN_TRACING_V2",
+        "LANGSMITH_API_KEY",
+        "LANGCHAIN_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    _forget_langsmith_env()
+    yield
+    _forget_langsmith_env()
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging() -> Iterator[None]:
+    """명령줄(main)을 부르는 시험이 바꾼 로그 설정을 되돌린다. main은 루트 로거의 처리기를 갈아 끼운다."""
+    root = logging.getLogger()
+    names = ("httpx", "httpcore", "httpx2", "httpcore2")
+    saved = (root.handlers[:], root.level, [logging.getLogger(name).level for name in names])
+    yield
+    root.handlers[:], root.level = saved[0], saved[1]
+    for name, level in zip(names, saved[2], strict=True):
+        logging.getLogger(name).setLevel(level)
 
 
 @pytest.fixture
@@ -52,3 +115,61 @@ def db_conn() -> Iterator[psycopg.Connection]:
     finally:
         conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
         conn.close()
+
+
+@dataclass(frozen=True)
+class AgentDb:
+    """임시 스키마와 그 안의 표만 읽을 수 있는 임시 계정."""
+
+    owner: psycopg.Connection  # 적재 계정의 연결. search_path가 임시 스키마다.
+    agent: psycopg.Connection  # 임시 읽기 전용 계정의 연결(autocommit). search_path가 임시 스키마다.
+    schema: str
+    user: str
+    password: str
+
+    def connect_agent(self) -> psycopg.Connection:
+        """임시 계정으로 연결을 하나 더 연다. 닫는 것은 부른 쪽이 한다."""
+        return _connect_as(self.user, self.password, self.schema)
+
+
+def _connect_as(user: str, password: str, schema: str) -> psycopg.Connection:
+    kwargs = {**load_settings().db.connect_kwargs(), "user": user, "password": password}
+    return psycopg.connect(**kwargs, autocommit=True, options=f"-c search_path={schema}")
+
+
+def drop_role(owner: psycopg.Connection, name: str) -> None:
+    """테스트가 만든 계정을 지운다. 받은 권한을 먼저 거둬야 지워진다."""
+    if owner.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (name,)).fetchone() is None:
+        return
+    role = sql.Identifier(name)
+    owner.execute(sql.SQL("DROP OWNED BY {}").format(role))
+    owner.execute(sql.SQL("DROP ROLE {}").format(role))
+
+
+@pytest.fixture
+def agent_db(db_conn: psycopg.Connection) -> Iterator[AgentDb]:
+    db.ensure_schema(db_conn, SEOUL_GU)
+    schema = db_conn.execute("SELECT current_schema()").fetchone()[0]
+    user = f"reqa_test_agent_{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex  # 테스트마다 새로 만드는 값이다. 어디에도 적지 않는다.
+    agent: psycopg.Connection | None = None
+    try:
+        ensure_agent_role(db_conn, user, password)
+        agent = _connect_as(user, password, schema)
+        yield AgentDb(owner=db_conn, agent=agent, schema=schema, user=user, password=password)
+    finally:
+        if agent is not None:
+            agent.close()
+        drop_role(db_conn, user)
+
+
+@pytest.fixture
+def agent_env(agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch) -> AgentDb:
+    """명령줄(main)이 임시 계정과 임시 스키마로 접속하게 환경 변수를 맞춘다.
+
+    PGOPTIONS는 libpq가 읽는 변수다. 이 과정이 여는 모든 연결의 search_path를 임시 스키마로 돌린다.
+    """
+    monkeypatch.setenv("REQA_AGENT_USER", agent_db.user)
+    monkeypatch.setenv("REQA_AGENT_PASSWORD", agent_db.password)
+    monkeypatch.setenv("PGOPTIONS", f"-c search_path={agent_db.schema}")
+    return agent_db

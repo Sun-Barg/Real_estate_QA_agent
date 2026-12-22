@@ -6,6 +6,8 @@
 - `data/`, `.env`, `claude/`는 올리지 않는다(.gitignore).
 - 커밋 전에 `uv run pytest`를 돌린다. DB 시험이 건너뛰어졌으면 그 사실을 함께 알린다.
 - 응답 형식에 대한 가정(정상 결과코드, 해제여부 값 등)을 바꾸면 `src/real_estate_qa_agent/parse.py`, `schema.sql`, 테스트, `docs/design.md`를 함께 고친다.
+- 시스템 프롬프트(`src/real_estate_qa_agent/system_prompt.md`)의 본문을 고치면 판 번호를 올리고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 해시는 고치지 않는다.
+- `python -m real_estate_qa_agent.ask`는 모델 API를 불러 요금이 나온다. 작성자가 PC에서만 돌린다. 테스트는 가짜 모델만 쓰고 실제 API에 나가지 않는다.
 - 측정하지 않은 숫자를 문서에 쓰지 않는다. 숫자에는 조건(판, 데이터의 지역과 기간, 실행한 날)을 붙인다.
 - README의 결과 숫자는 `python -m real_estate_qa_agent.report`가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다.
 - 답이나 문서가 법률·세무 판단이나 투자 권유로 읽히지 않게 한다. 특정 개인을 찾거나 모아 보는 기능은 만들지 않는다.

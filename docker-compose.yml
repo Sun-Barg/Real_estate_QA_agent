@@ -9,6 +9,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-reqa}
       POSTGRES_DB: ${POSTGRES_DB:-reqa}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 적으세요}
+      # DB를 처음 만들 때 정하는 글자 정렬 규칙. 이미지 기본값(en_US.utf8)에서는 한글 이름이 가나다순으로
+      # 정렬되지 않고(구 이름을 정렬하면 중구가 강남구보다 앞에 온다) 한글 정렬이 느려서, PostgreSQL에 내장된
+      # C.UTF-8로 만든다.
+      # 이미 만든 DB에는 적용되지 않는다. 바꾸려면 docker compose down -v 로 DB를 지우고 다시 띄운 뒤
+      # load를 돌린다(docs/design.md 변경 기록 2026-12-22).
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
     ports:
       # 이 PC 안에서만 접속하게 127.0.0.1에만 연다.
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

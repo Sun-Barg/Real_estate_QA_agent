@@ -1,9 +1,12 @@
 """로그 설정과 인증키 가리기.
 
-인증키는 요청 URL의 serviceKey 값으로 나간다. URL이 로그, 오류 메시지, 화면에 찍히면
+공공데이터포털 인증키는 요청 URL의 serviceKey 값으로 나간다. URL이 로그, 오류 메시지, 화면에 찍히면
 키가 새므로 다음 두 가지를 함께 쓴다.
 - httpx와 httpcore 로거를 WARNING으로 올린다. httpx는 INFO에서 요청 URL을 그대로 찍는다.
 - 모든 로그 기록과 오류 메시지를 redact()에 통과시켜 키를 *** 로 바꾼다.
+
+모델 API 키와 DB 비밀번호는 URL에 실리지 않지만, 오류 메시지에 섞여 나오는 일을 막으려고 같은 가리개에
+함께 넘긴다(ask.py, role.py).
 """
 
 from __future__ import annotations
@@ -56,5 +59,6 @@ def configure_logging(
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
-    for name in ("httpx", "httpcore"):
+    # httpx2와 httpcore2는 anthropic SDK(2.x)가 쓰는 HTTP 라이브러리다. 요청 줄을 INFO로 찍는다.
+    for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
         logging.getLogger(name).setLevel(logging.WARNING)

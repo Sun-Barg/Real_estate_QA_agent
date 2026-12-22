@@ -8,6 +8,10 @@
 
 받은 쪽들을 먼저 '<계약월>.tmp' 폴더에 다 쓰고 meta.json을 마지막에 쓴 뒤 폴더 이름을 바꾼다.
 그래서 meta.json이 있는 단위 폴더는 끝까지 받은 것이고, 받다가 멈춘 단위는 폴더가 생기지 않는다.
+
+오류로 끝난 응답은 단위로 저장하지 않고, 원문을 따로 '_errors' 폴더에 파일 하나씩 남긴다(api.py).
+
+    data/raw/_errors/20261222T004755Z_11110_202407_p001.json
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ from pathlib import Path
 from .errors import CacheError
 
 META_FILE = "meta.json"
+# 오류 응답의 원문을 남기는 폴더. 단위 폴더는 숫자 5자리라 이름이 겹치지 않는다.
+ERROR_FOLDER = "_errors"
 _LAWD_CD = re.compile(r"^[0-9]{5}$")
 _DEAL_YM = re.compile(r"^[0-9]{4}(0[1-9]|1[0-2])$")
 
@@ -100,6 +106,14 @@ class RawCache:
         if (meta.lawd_cd, meta.deal_ym) != (key.lawd_cd, key.deal_ym):
             raise CacheError(f"{key}: meta.json의 단위가 폴더와 다릅니다({folder}).")
         return CachedUnit(meta=meta, pages=pages)
+
+    def write_error(self, name: str, record: dict[str, object]) -> Path:
+        """오류 응답 기록 하나를 JSON 파일로 쓴다. 인증키를 가리는 일은 부르는 쪽(api.py)이 한다."""
+        folder = self.root / ERROR_FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        return path
 
     def write(
         self,

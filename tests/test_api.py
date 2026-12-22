@@ -1,4 +1,4 @@
-"""받기(fetch) 시험: 저장본, 쪽 나누기, 멈추기, 요청 간격, 요청 수 상한, 인증키 가리기.
+"""받기(fetch) 시험: 저장본, 쪽 나누기, 멈추기, 요청 간격, 요청 수 상한, 인증키 가리기, 오류 응답 남기기.
 
 API는 httpx.MockTransport로 흉내 낸다. 실제 네트워크에는 나가지 않는다.
 """
@@ -6,14 +6,17 @@ API는 httpx.MockTransport로 흉내 낸다. 실제 네트워크에는 나가지
 from __future__ import annotations
 
 import io
+import json
 import logging
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
 from fakes import FAKE_KEY, FakeTime, gateway_error, make_item, make_page
 
-from real_estate_qa_agent.api import BASE_URL, RtmsClient, normalize_service_key
+from real_estate_qa_agent.api import BASE_URL, MAX_ERROR_BODY_CHARS, RtmsClient, normalize_service_key
 from real_estate_qa_agent.cache import RawCache, UnitKey
 from real_estate_qa_agent.errors import (
     ApiError,
@@ -283,3 +286,130 @@ def test_key_never_reaches_logs_or_errors(make_client, captured_log: io.StringIO
         assert form not in output
     assert "serviceKey=***" in output  # 가려진 채로는 남는다
     assert "HTTP Request" not in output  # httpx의 요청 로그는 WARNING 아래라 찍히지 않는다
+
+
+# ---- 오류로 끝난 응답의 원문 남기기
+#
+# 한도 오류(22, 23)는 받아 본 적이 없어 실제 모양(HTTP 상태, 머리, 본문)을 모른다. 일부러 한도를 넘겨 보지 않고,
+# 받게 되면 그때의 원문이 data/raw/_errors/에 남게 했다. 아래 응답의 상태와 머리는 지어낸 것이다.
+
+CAPTURED_AT = datetime(2026, 12, 22, 1, 2, 3, tzinfo=UTC)
+LIMIT_BODY = gateway_error("22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR")
+KEY_FORMS = (FAKE_KEY, "FAKE%2BKEY%2Ffor%3Dtests", "FAKE+KEY")
+
+
+def error_files(tmp_path: Path) -> list[Path]:
+    return sorted((tmp_path / "raw" / "_errors").glob("*"))
+
+
+def test_limit_error_response_is_saved_with_status_headers_and_body(make_client, tmp_path) -> None:
+    response = httpx.Response(
+        429, headers={"Retry-After": "60", "Content-Type": "text/xml;charset=UTF-8"}, content=LIMIT_BODY
+    )
+    client, api = make_client([response, ok(make_page(items(1)))], now=lambda: CAPTURED_AT)
+    with pytest.raises(ApiLimitError) as caught:
+        client.fetch_unit(UNIT)
+
+    (path,) = error_files(tmp_path)
+    assert path.name == "20261222T010203Z_11110_202407_p001.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["captured_at"] == "2026-12-22T01:02:03+00:00"
+    assert record["request"] == {
+        "url": BASE_URL,
+        "LAWD_CD": "11110",
+        "DEAL_YMD": "202407",
+        "pageNo": 1,
+        "numOfRows": 1000,
+    }
+    assert (record["http_status"], record["reason_phrase"]) == (429, "Too Many Requests")
+    assert ["retry-after", "60"] in record["headers"]
+    assert ["content-type", "text/xml;charset=UTF-8"] in record["headers"]
+    assert record["body_text"] == LIMIT_BODY.decode("utf-8")
+    assert (record["body_bytes"], record["body_truncated"]) == (len(LIMIT_BODY), False)
+
+    # 화면에 찍히는 오류에도 HTTP 상태와 파일 위치가 있다. 본문의 코드로 가려 한도 오류로 멈춘 것은 전과 같다.
+    assert caught.value.code == "22"
+    assert "(HTTP 429)" in caught.value.message and path.as_posix() in caught.value.message
+    assert len(api.requests) == 1
+    assert not (tmp_path / "raw" / "11110").exists()  # 오류 기록은 받은 단위로 세지 않는다
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (200, LIMIT_BODY),  # 관문 오류 모양
+        (200, make_page([], result_code="23", result_msg="LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR")),
+        (403, gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")),
+        (429, b"Too Many Requests"),  # XML이 아닌 본문
+        (500, b"Internal Server Error"),
+        (200, b"<html><body>maintenance</body></html>"),
+        (503, make_page([make_item()])),  # 정상 응답 모양인데 상태가 200이 아니다
+    ],
+)
+def test_every_kind_of_error_response_leaves_one_record(make_client, tmp_path, status: int, body: bytes) -> None:
+    client, _ = make_client([httpx.Response(status, content=body)])
+    with pytest.raises((ApiError, DataFormatError)) as caught:
+        client.fetch_unit(UNIT)
+    (path,) = error_files(tmp_path)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["http_status"] == status
+    assert record["body_text"] == body.decode("utf-8")
+    assert path.as_posix() in str(caught.value)
+
+
+def test_saved_error_response_never_contains_the_key(make_client, tmp_path) -> None:
+    address = f"{BASE_URL}?serviceKey=FAKE%2BKEY%2Ffor%3Dtests&LAWD_CD=11110"
+    response = httpx.Response(
+        500,
+        headers={"Location": address, "X-Echo": FAKE_KEY, "Set-Cookie": "SESSION=fake-session-value; Path=/"},
+        content=f"bad request {address} key={FAKE_KEY}".encode(),
+    )
+    client, _ = make_client([response])
+    with pytest.raises(ApiError) as caught:
+        client.fetch_unit(UNIT)
+
+    (path,) = error_files(tmp_path)
+    saved = path.read_text(encoding="utf-8")
+    for form in KEY_FORMS:
+        assert form not in saved
+        assert form not in str(caught.value)
+    assert "fake-session-value" not in saved  # 쿠키 값도 남기지 않는다
+    record = json.loads(saved)
+    assert record["body_text"] == f"bad request {BASE_URL}?serviceKey=***&LAWD_CD=11110 key=***"
+    assert ["location", f"{BASE_URL}?serviceKey=***&LAWD_CD=11110"] in record["headers"]
+    assert ["x-echo", "***"] in record["headers"] and ["set-cookie", "***"] in record["headers"]
+    assert "serviceKey" not in record["request"]
+
+
+def test_long_error_body_is_cut_and_marked(make_client, tmp_path) -> None:
+    client, _ = make_client([httpx.Response(500, content=b"x" * (MAX_ERROR_BODY_CHARS + 30_000))])
+    with pytest.raises(ApiError):
+        client.fetch_unit(UNIT)
+    record = json.loads(error_files(tmp_path)[0].read_text(encoding="utf-8"))
+    assert len(record["body_text"]) == MAX_ERROR_BODY_CHARS
+    assert (record["body_bytes"], record["body_truncated"]) == (MAX_ERROR_BODY_CHARS + 30_000, True)
+
+
+def test_error_is_still_raised_when_the_record_cannot_be_written(make_client, tmp_path) -> None:
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw" / "_errors").write_text("폴더가 있어야 할 자리에 파일이 있다", encoding="utf-8")
+    client, api = make_client([ok(LIMIT_BODY), ok(make_page(items(1)))])
+    with pytest.raises(ApiLimitError) as caught:
+        client.fetch_unit(UNIT)
+    assert caught.value.code == "22"
+    assert "응답 원문은 남기지 못했습니다" in caught.value.message
+    assert len(api.requests) == 1
+
+
+def test_nothing_is_saved_when_there_is_no_error_response(make_client, tmp_path) -> None:
+    client, _ = make_client([ok(make_page(items(1)))])
+    client.fetch_unit(UNIT)
+    assert error_files(tmp_path) == []
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("cannot reach", request=request)
+
+    with RtmsClient(RawCache(tmp_path / "raw"), FAKE_KEY, transport=httpx.MockTransport(fail)) as offline:
+        with pytest.raises(ApiError):
+            offline.fetch_unit(UnitKey("11110", "202408"))
+    assert error_files(tmp_path) == []  # 응답을 받지 못했으면 남길 원문이 없다
