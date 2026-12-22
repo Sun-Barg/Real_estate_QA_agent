@@ -54,3 +54,7 @@ class DbLocaleError(IngestError):
 
 class AgentSetupError(IngestError):
     """에이전트를 돌릴 준비가 안 됐다. 읽기 전용 계정이 없거나 그 계정의 권한이 정한 것과 다르다."""
+
+
+class QuestionSetError(IngestError):
+    """평가용 문항을 만들거나 읽지 못했거나, 파일의 정답이 DB에서 다시 구한 값과 다르다."""

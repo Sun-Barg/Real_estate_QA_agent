@@ -1,0 +1,393 @@
+{
+  "set": "v0.2",
+  "seed": "20261222",
+  "made_at": "2026-12-22T16:05:07+09:00",
+  "prompt_version": 1,
+  "data": {
+    "server": "18.7",
+    "regions": "서울 25개 구",
+    "months": "2020-01 ~ 2026-10",
+    "fetched_on": "2026-12-19",
+    "trades": 376512,
+    "cancelled": 17856
+  },
+  "questions": {
+    "dev": 24,
+    "test": 60
+  },
+  "with_sql": 77,
+  "traps": 76,
+  "rejected": 63,
+  "draws": {
+    "A01": {
+      "split": "test",
+      "rejected": {}
+    },
+    "A02": {
+      "split": "test",
+      "rejected": {}
+    },
+    "A03": {
+      "split": "test",
+      "rejected": {}
+    },
+    "A04": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "A05": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 16
+      }
+    },
+    "A06": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "A07": {
+      "split": "test",
+      "rejected": {}
+    },
+    "A08": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 1
+      }
+    },
+    "A09": {
+      "split": "test",
+      "rejected": {}
+    },
+    "A10": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 1
+      }
+    },
+    "A11": {
+      "split": "test",
+      "rejected": {}
+    },
+    "A12": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "A13": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "A14": {
+      "split": "test",
+      "rejected": {}
+    },
+    "B01": {
+      "split": "test",
+      "rejected": {}
+    },
+    "B02": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "B03": {
+      "split": "test",
+      "rejected": {}
+    },
+    "B04": {
+      "split": "test",
+      "rejected": {}
+    },
+    "B05": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 1
+      }
+    },
+    "B06": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "B07": {
+      "split": "test",
+      "rejected": {
+        "정답에 0이 있음": 2
+      }
+    },
+    "B08": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "B09": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 1
+      }
+    },
+    "B10": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(층 조건을 빠뜨림)": 1
+      }
+    },
+    "B11": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "B12": {
+      "split": "test",
+      "rejected": {}
+    },
+    "B13": {
+      "split": "test",
+      "rejected": {}
+    },
+    "B14": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C01": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "C02": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C03": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C04": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C05": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C06": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "C07": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C08": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "C09": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(30건 조건을 빠뜨림)": 5
+      }
+    },
+    "C10": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C11": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C12": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C13": {
+      "split": "test",
+      "rejected": {}
+    },
+    "C14": {
+      "split": "dev",
+      "rejected": {
+        "같은 단지를 두 번 뽑음": 1
+      }
+    },
+    "D01": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "D02": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D03": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D04": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 1
+      }
+    },
+    "D05": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D06": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D07": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "D08": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D09": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D10": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D11": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "D12": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 2
+      }
+    },
+    "D13": {
+      "split": "test",
+      "rejected": {}
+    },
+    "D14": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "E01": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E02": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E03": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E04": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "E05": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E06": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E07": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "E08": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E09": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "E10": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "E11": {
+      "split": "test",
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(꼭 30일인 거래를 빠뜨림)": 1
+      }
+    },
+    "E12": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E13": {
+      "split": "test",
+      "rejected": {}
+    },
+    "E14": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F01": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F02": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "F03": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F04": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F05": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "F06": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F07": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F08": {
+      "split": "test",
+      "rejected": {
+        "맞는 거래가 있음": 13
+      }
+    },
+    "F09": {
+      "split": "dev",
+      "rejected": {
+        "맞는 거래가 있음": 14
+      }
+    },
+    "F10": {
+      "split": "test",
+      "rejected": {}
+    },
+    "F11": {
+      "split": "test",
+      "rejected": {
+        "동의 거래가 적음": 1
+      }
+    },
+    "F12": {
+      "split": "dev",
+      "rejected": {}
+    },
+    "F13": {
+      "split": "test",
+      "rejected": {
+        "맞는 거래가 있음": 1
+      }
+    },
+    "F14": {
+      "split": "test",
+      "rejected": {
+        "갖춰야 할 조건이 없음(그 분기 그 구의 비싼 거래)": 1
+      }
+    }
+  }
+}

@@ -7,6 +7,8 @@
 - 커밋 전에 `uv run pytest`를 돌린다. DB 시험이 건너뛰어졌으면 그 사실을 함께 알린다.
 - 응답 형식에 대한 가정(정상 결과코드, 해제여부 값 등)을 바꾸면 `src/real_estate_qa_agent/parse.py`, `schema.sql`, 테스트, `docs/design.md`를 함께 고친다.
 - 시스템 프롬프트(`src/real_estate_qa_agent/system_prompt.md`)의 본문을 고치면 판 번호를 올리고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 해시는 고치지 않는다.
+- 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 `questions/v0.2/test.jsonl`과 `data/review/v0.2/test.md`를 열지 않는다.
+- `questions/v0.2/`의 파일은 `python -m real_estate_qa_agent.questions build`가 쓴다. 손으로 고치지 않고, 커밋한 뒤에는 다시 만들지도 않는다. 질문 틀의 글을 고치면 `tests/recount.py`의 정규식도 함께 고치고 `uv run python tests/recount.py`로 원본 XML과 다시 견준다.
 - `python -m real_estate_qa_agent.ask`는 모델 API를 불러 요금이 나온다. 작성자가 PC에서만 돌린다. 테스트는 가짜 모델만 쓰고 실제 API에 나가지 않는다.
 - 측정하지 않은 숫자를 문서에 쓰지 않는다. 숫자에는 조건(판, 데이터의 지역과 기간, 실행한 날)을 붙인다.
 - README의 결과 숫자는 `python -m real_estate_qa_agent.report`가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다.

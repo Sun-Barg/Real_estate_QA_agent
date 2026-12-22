@@ -17,6 +17,7 @@ import logging
 import os
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import httpx
@@ -97,8 +98,9 @@ def fake_time() -> FakeTime:
     return FakeTime()
 
 
-@pytest.fixture
-def db_conn() -> Iterator[psycopg.Connection]:
+@contextmanager
+def temporary_schema() -> Iterator[psycopg.Connection]:
+    """임시 스키마를 만들어 그 안을 보는 연결을 주고, 끝나면 스키마를 지운다."""
     require = os.environ.get("REQA_REQUIRE_DB") == "1"
     settings = load_settings()
     try:
@@ -115,6 +117,12 @@ def db_conn() -> Iterator[psycopg.Connection]:
     finally:
         conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
         conn.close()
+
+
+@pytest.fixture
+def db_conn() -> Iterator[psycopg.Connection]:
+    with temporary_schema() as conn:
+        yield conn
 
 
 @dataclass(frozen=True)
@@ -146,25 +154,31 @@ def drop_role(owner: psycopg.Connection, name: str) -> None:
     owner.execute(sql.SQL("DROP ROLE {}").format(role))
 
 
-@pytest.fixture
-def agent_db(db_conn: psycopg.Connection) -> Iterator[AgentDb]:
-    db.ensure_schema(db_conn, SEOUL_GU)
-    schema = db_conn.execute("SELECT current_schema()").fetchone()[0]
+@contextmanager
+def temporary_agent(owner: psycopg.Connection) -> Iterator[AgentDb]:
+    """owner의 임시 스키마에 표를 만들고, 그것만 읽는 임시 계정의 연결을 준다. 끝나면 계정을 지운다."""
+    db.ensure_schema(owner, SEOUL_GU)
+    schema = owner.execute("SELECT current_schema()").fetchone()[0]
     user = f"reqa_test_agent_{uuid.uuid4().hex[:10]}"
     password = uuid.uuid4().hex  # 테스트마다 새로 만드는 값이다. 어디에도 적지 않는다.
     agent: psycopg.Connection | None = None
     try:
-        ensure_agent_role(db_conn, user, password)
+        ensure_agent_role(owner, user, password)
         agent = _connect_as(user, password, schema)
-        yield AgentDb(owner=db_conn, agent=agent, schema=schema, user=user, password=password)
+        yield AgentDb(owner=owner, agent=agent, schema=schema, user=user, password=password)
     finally:
         if agent is not None:
             agent.close()
-        drop_role(db_conn, user)
+        drop_role(owner, user)
 
 
 @pytest.fixture
-def agent_env(agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch) -> AgentDb:
+def agent_db(db_conn: psycopg.Connection) -> Iterator[AgentDb]:
+    with temporary_agent(db_conn) as agent:
+        yield agent
+
+
+def use_agent_env(agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch) -> None:
     """명령줄(main)이 임시 계정과 임시 스키마로 접속하게 환경 변수를 맞춘다.
 
     PGOPTIONS는 libpq가 읽는 변수다. 이 과정이 여는 모든 연결의 search_path를 임시 스키마로 돌린다.
@@ -172,4 +186,9 @@ def agent_env(agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch) -> AgentDb:
     monkeypatch.setenv("REQA_AGENT_USER", agent_db.user)
     monkeypatch.setenv("REQA_AGENT_PASSWORD", agent_db.password)
     monkeypatch.setenv("PGOPTIONS", f"-c search_path={agent_db.schema}")
+
+
+@pytest.fixture
+def agent_env(agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch) -> AgentDb:
+    use_agent_env(agent_db, monkeypatch)
     return agent_db
