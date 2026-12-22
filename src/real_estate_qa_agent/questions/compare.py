@@ -5,7 +5,8 @@
   완전히 같아야 한다.
 - 행은 순서대로 견준다. 여러 행이 나오는 문항은 모두 질문이 순서를 정해 준다.
 
-여기서는 함정 SQL의 답이 정답과 같은지를 가리는 데 쓴다. 채점기도 같은 함수를 쓴다.
+문항을 만들 때는 함정 SQL의 답이 정답과 같은지를, 채점할 때는 모델의 답이 정답과 같은지를 이 함수로 가린다
+(evaluate/grade.py).
 """
 
 from __future__ import annotations
@@ -32,16 +33,21 @@ def same_value(column: Column, gold: Cell, value: Cell) -> bool:
     return difference <= allowed
 
 
+def matched_columns(
+    columns: Sequence[Column], gold: Sequence[Sequence[Cell]], rows: Sequence[Sequence[Cell]]
+) -> tuple[int | None, ...]:
+    """채점하는 정답 열마다, 모든 행의 값이 같은 답의 열이 몇 번째인지(1부터). 그런 열이 없으면 None이다."""
+    width = min((len(row) for row in rows), default=0) if len(rows) == len(gold) else 0
+
+    def place(index: int, column: Column) -> int | None:
+        for j in range(width):
+            if all(same_value(column, want[index], got[j]) for want, got in zip(gold, rows, strict=True)):
+                return j + 1
+        return None
+
+    return tuple(place(i, column) for i, column in enumerate(columns) if column.kind is not Kind.LABEL)
+
+
 def same_table(columns: Sequence[Column], gold: Sequence[Sequence[Cell]], rows: Sequence[Sequence[Cell]]) -> bool:
     """답의 표(rows)가 정답 표(gold)와 맞는지."""
-    if len(rows) != len(gold):
-        return False
-    width = min((len(row) for row in rows), default=0)
-
-    def found(index: int, column: Column) -> bool:
-        return any(
-            all(same_value(column, want[index], got[j]) for want, got in zip(gold, rows, strict=True))
-            for j in range(width)
-        )
-
-    return all(found(i, column) for i, column in enumerate(columns) if column.kind is not Kind.LABEL)
+    return len(rows) == len(gold) and None not in matched_columns(columns, gold, rows)

@@ -1,0 +1,42 @@
+"""질문 세트로 에이전트를 돌리고 채점한다(v0.2 결정 7~11과 2026-12-22에 정한 일곱 가지).
+
+    uv run python -m real_estate_qa_agent.evaluate check                           # 요금 없음
+    uv run python -m real_estate_qa_agent.evaluate run pilot --set pilot --max-usd 3   # 요금이 나온다
+    uv run python -m real_estate_qa_agent.evaluate grade pilot                     # 요금 없음
+
+- check: 답을 미리 정해 둔 가짜 모델로 실행기와 채점기를 끝까지 돌려 본다. 정답을 내면 모두 맞고, 빈 답과 상수 답과
+  함정 SQL의 답을 내면 모두 틀려야 한다(selfcheck.py).
+- run: 세트의 문항을 회차 수만큼 돌리고 한 번 돌 때마다 기록 한 줄을 쓴다(runner.py). 모델을 부르기 전에 정답 SQL을
+  다시 돌려 파일의 정답과 견주고, 위의 check를 이번에 돌릴 문항으로 한다. 멈췄으면 같은 명령을 다시 돌려 잇는다.
+- grade: 기록만 읽어 채점하고(grade.py) 요약을 쓴다(summary.py). 모델을 부르지 않으므로 몇 번이든 다시 할 수 있다.
+
+실행 하나가 폴더 하나다: data/runs/v0.2/<실행 이름>/
+    conditions.json   시작할 때의 조건. 이어 할 때 하나라도 다르면 시작하지 않는다(conditions.py)
+    records.jsonl     실행 기록(records.py)
+    grades.jsonl      채점 결과. grade를 돌릴 때마다 새로 쓴다
+    summary.md        요약. grade를 돌릴 때마다 새로 쓴다
+
+시험 문항의 글과 정답은 화면에 찍지 않는다. 번호, 끝난 모양, 비용만 찍는다. 프롬프트를 고치는 사람(과 모델)이 화면에서
+시험 문항을 보게 되면 시험 점수가 실제보다 높게 나온다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from ..questions.spec import Question
+
+# 돌릴 수 있는 세트와, 그 문항이 든 파일. 시범(pilot)은 dev 파일에서 범주마다 맨 앞 문항을 하나씩 고른다.
+SETS: dict[str, str] = {"pilot": "dev", "dev": "dev", "test": "test"}
+# 세트마다 따로 적지 않으면 도는 회차 수. 시험은 세 번이다(결정 8).
+REPEATS: dict[str, int] = {"pilot": 1, "dev": 1, "test": 3}
+
+
+def pick(name: str, questions: Sequence[Question]) -> list[Question]:
+    """세트 name에 드는 문항. questions는 SETS[name] 파일의 문항 전체다."""
+    if name != "pilot":
+        return list(questions)
+    first: dict[str, Question] = {}
+    for question in questions:
+        first.setdefault(question.category, question)
+    return list(first.values())

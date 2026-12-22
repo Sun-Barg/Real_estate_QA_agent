@@ -1,0 +1,132 @@
+"""실행 기록: 한 줄이 질문 하나의 실행 하나인 JSONL(v0.2 결정 10, 11).
+
+    data/runs/v0.2/<실행 이름>/records.jsonl    평가 실행(evaluate run)이 쓴다
+    data/runs/v0.2/ask/records.jsonl            ask가 쓴다
+
+- 질문이 끝날 때마다 한 줄을 덧붙이고 바로 디스크에 내린다. 이미 쓴 줄은 고치지 않는다. 채점 결과도 여기에 되쓰지
+  않고 따로 둔다(evaluate grade). 기록은 돈을 내고 얻은 것이고 채점은 언제든 다시 할 수 있다.
+- v0.2에 쓴 돈은 이 폴더 아래 모든 기록의 cost_usd를 더한 것이다. 장부를 따로 두면 둘이 어긋날 수 있다.
+- 도구가 돌려준 거래 행이 들어 있어 저장소에 올리지 않는다(data/는 .gitignore에 있다).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+
+from .errors import EvaluateError
+from .graph import AgentRun
+from .logs import redact
+from .meter import ModelCall
+
+RUNS_DIR = Path("data/runs/v0.2")
+RECORDS_FILE = "records.jsonl"
+ASK_RUN = "ask"  # ask의 기록이 들어가는 폴더 이름. 평가 실행은 이 이름을 쓸 수 없다
+
+# v0.2 전체에 쓰기로 한 돈(결정 10). 시범, dev, 시험, 둘째 모델, ask를 모두 더해 견준다.
+TOTAL_LIMIT_USD = Decimal(30)
+# 상한까지 이만큼 남지 않았으면 질문을 새로 시작하지 않는다. 출발값이고, 시범 실행에서 잰 값으로 다시 정한다.
+# 시작한 질문은 끝까지 돌리므로 질문 하나가 이보다 비싸면 상한을 조금 넘을 수 있다. 그때는 Console의 월 한도가 막는다.
+RESERVE_USD = Decimal(1)
+
+
+def _plain(message: AnyMessage) -> dict[str, Any]:
+    """메시지를 JSON으로 옮긴다. 내용은 받은 그대로이고, 도구가 돌려준 표는 record의 sql에 따로 있다."""
+    if isinstance(message, HumanMessage):
+        return {"role": "user", "content": message.content}
+    if isinstance(message, AIMessage):
+        return {"role": "assistant", "content": message.content}
+    if isinstance(message, ToolMessage):
+        return {
+            "role": "tool",
+            "tool_call_id": message.tool_call_id,
+            "status": message.status,
+            "content": message.content,
+        }
+    raise TypeError(f"기록할 줄 모르는 메시지입니다: {type(message).__name__}")
+
+
+def make_record(
+    question: str,
+    run: AgentRun | None,
+    calls: Sequence[ModelCall],
+    *,
+    started_at: datetime,
+    elapsed_s: float,
+    prompt_version: int,
+    prompt_sha256: str,
+) -> dict[str, Any]:
+    """질문 하나의 기록. run이 None이면 도중에 끊긴 실행이고, 그때까지의 모델 요청(calls)만 남는다."""
+    return {
+        "started_at": started_at.isoformat(timespec="seconds"),
+        "elapsed_s": round(elapsed_s, 3),
+        "question": question,
+        "prompt_version": prompt_version,
+        "prompt_sha256": prompt_sha256,
+        "outcome": run.outcome.value if run else None,
+        "detail": run.detail if run else "",
+        "answer": asdict(run.answer) if run and run.answer else None,
+        "cost_usd": float(sum((call.cost_usd for call in calls), Decimal(0))),
+        "calls": [
+            {**asdict(call), "elapsed_s": round(call.elapsed_s, 3), "cost_usd": float(call.cost_usd)} for call in calls
+        ],
+        "sql": [{**asdict(result), "elapsed_s": round(result.elapsed_s, 3)} for result in run.sql_results]
+        if run
+        else [],
+        "messages": [_plain(message) for message in run.messages] if run else [],
+    }
+
+
+def append_record(path: Path, record: Mapping[str, Any], *, secrets: Iterable[str | None] = ()) -> None:
+    """기록 한 줄을 덧붙이고 디스크에 내린다. secrets의 값이 섞여 들어갔으면 가린다."""
+    line = redact(json.dumps(record, ensure_ascii=False, allow_nan=False), secrets)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # 모델이 짝이 없는 서로게이트(\ud83d 같은 것)를 내면 UTF-8로 쓸 수 없다. backslashreplace가 바꿔 쓰는 모양이
+    # JSON의 이스케이프와 같아서 다시 읽으면 원래 글자가 된다.
+    with path.open("a", encoding="utf-8", errors="backslashreplace", newline="\n") as file:
+        file.write(line + "\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def read_records(path: Path) -> list[dict[str, Any]]:
+    """기록 파일을 읽는다. 파일이 없으면 빈 목록이다. 읽지 못하는 줄이 있으면 건너뛰지 않고 멈춘다."""
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    records = []
+    # JSON은 U+2028 같은 글자를 그대로 적으므로 splitlines()로 나누지 않는다.
+    for number, line in enumerate(text.removesuffix("\n").split("\n") if text else [], start=1):
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            raise EvaluateError(
+                f"{path.as_posix()}의 {number}번째 줄을 읽지 못했습니다. 쓰는 도중에 끊긴 줄일 수 있습니다. "
+                "그 줄에 쓴 돈을 셀 수 없어 멈춥니다."
+            ) from None
+    return records
+
+
+def spent_in(path: Path) -> Decimal:
+    """기록 파일 하나에 적힌 비용의 합(달러)."""
+    return sum((Decimal(str(record["cost_usd"])) for record in read_records(path)), Decimal(0))
+
+
+def spent_usd(root: Path) -> Decimal:
+    """root 아래 모든 실행의 비용의 합(달러)."""
+    return sum((spent_in(path) for path in sorted(root.glob(f"*/{RECORDS_FILE}"))), Decimal(0))
+
+
+def budget_refusal(name: str, spent: Decimal, limit: Decimal) -> str | None:
+    """쓴 돈이 상한에 가까워 질문을 새로 시작하면 안 되면 그 까닭. 시작해도 되면 None."""
+    if limit - spent >= RESERVE_USD:
+        return None
+    return f"{name}의 상한 {limit}달러까지 {RESERVE_USD}달러가 남지 않았습니다(쓴 돈 {spent:.2f}달러)"

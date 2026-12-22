@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 import httpx2
@@ -29,7 +30,7 @@ from fakes import FAKE_MODEL_KEY, FakeTime
 from langsmith import utils as langsmith_utils
 from psycopg import sql
 
-from real_estate_qa_agent import db
+from real_estate_qa_agent import db, records
 from real_estate_qa_agent.config import load_settings
 from real_estate_qa_agent.regions import SEOUL_GU
 from real_estate_qa_agent.role import ensure_agent_role
@@ -79,6 +80,14 @@ def _fake_model_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     _forget_langsmith_env()
     yield
     _forget_langsmith_env()
+
+
+@pytest.fixture(autouse=True)
+def runs_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """실행 기록이 쓰이는 폴더를 테스트마다 빈 임시 폴더로 바꾼다. 실제 기록(쓴 돈의 근거)에 가짜가 섞이지 않게 한다."""
+    folder = tmp_path / "runs"
+    monkeypatch.setattr(records, "RUNS_DIR", folder)
+    return folder
 
 
 @pytest.fixture(autouse=True)

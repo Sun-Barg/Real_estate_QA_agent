@@ -23,18 +23,20 @@
 - 키는 load_settings()가 .env나 환경 변수의 ANTHROPIC_API_KEY에서 읽은 값을 인자로 받는다. 설치본은 이 값을
   Authorization 머리에만 싣는다(주소와 본문에는 없다).
 
-API 오류는 SDK가 두 번까지 다시 보낸다(연결 오류, 408, 409, 429, 5xx. SDK의 기본값을 적어 둔 것이다). 그래도
-실패하면 graph.py가 그 질문을 '오류'로 끝낸다.
+- 요청의 시간 제한은 10분이다. 적지 않으면 설치본이 '제한 없음'(None)을 SDK에 넘겨 SDK의 기본값 10분까지 꺼지고,
+  응답이 오지 않는 요청을 끝없이 기다린다(가짜 전송 계층으로 봄).
+
+API 오류는 SDK가 두 번까지 다시 보낸다(시간 초과와 연결 오류, 408, 409, 429, 5xx. SDK의 기본값을 적어 둔 것이다).
+그래도 실패하면 graph.py가 그 질문을 '오류'로 끝낸다.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Protocol
 
 from langchain_anthropic import ChatAnthropic
-from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage, SystemMessage
-from langchain_core.runnables import Runnable
+from langchain_core.messages import AIMessage, AnyMessage, SystemMessage
 
 from .answer import ANSWER_SCHEMA
 from .errors import AgentSetupError
@@ -46,10 +48,17 @@ EFFORT = "medium"
 # 결정 2의 출발값. 생각에 쓴 토큰도 이 안에서 나간다. dev 문항에서 잘림(stop_reason max_tokens)이 보이면 올린다.
 MAX_TOKENS = 8_192
 MAX_RETRIES = 2
+TIMEOUT_S = 600.0
 API_BASE_URL = "https://api.anthropic.com"
 
-# 그래프가 쓰는 모델의 모양: 메시지 목록을 받아 AIMessage 하나를 돌려준다. 테스트의 가짜 모델도 이 모양이다.
-ChatModel = Runnable[LanguageModelInput, AIMessage]
+
+class ChatModel(Protocol):
+    """그래프가 쓰는 모델의 모양: 메시지 목록을 받아 AIMessage 하나를 돌려준다.
+
+    langchain의 모델이 이 모양이고, 그것을 감싼 계량기(meter.Meter)와 테스트의 가짜 모델도 이 모양이다.
+    """
+
+    def invoke(self, messages: Sequence[AnyMessage], /) -> AIMessage: ...
 
 
 def build_model(
@@ -71,6 +80,7 @@ def build_model(
         base_url=API_BASE_URL,
         max_tokens=MAX_TOKENS,
         max_retries=MAX_RETRIES,
+        timeout=TIMEOUT_S,
         output_config={"effort": EFFORT},
         http_client=http_client,
     )

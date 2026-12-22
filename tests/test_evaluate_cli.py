@@ -1,0 +1,413 @@
+"""평가의 명령줄 시험: run, grade, check를 실제 DB와 가짜 모델로 끝까지 돌린다.
+
+문항 파일은 임시 폴더에 쓴 작은 세트(fake_set.py)다. 저장소의 questions/v0.2/는 읽지 않는다.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import anthropic
+import httpx2
+import pytest
+from conftest import AgentDb
+from fake_set import small_set
+from fakes import FAKE_KEY, FAKE_MODEL_KEY
+from langchain_core.messages import AIMessage
+from psycopg import sql
+
+from real_estate_qa_agent import db, scope
+from real_estate_qa_agent.evaluate import __main__ as cli
+from real_estate_qa_agent.evaluate import conditions
+from real_estate_qa_agent.evaluate.selfcheck import ScriptModel, make_trials
+from real_estate_qa_agent.model import DEFAULT_MODEL
+from real_estate_qa_agent.questions import questions_path
+from real_estate_qa_agent.questions.spec import dump_questions
+from real_estate_qa_agent.records import append_record, read_records
+from real_estate_qa_agent.sqltool import SqlLimits
+
+RUN = ["run", "dev-1", "--set", "dev", "--max-usd", "5"]
+
+
+class Oracle:
+    """정답을 내는 가짜 모델. failures에 적은 순번의 요청에서는 예외를 낸다."""
+
+    def __init__(self, failures: dict[int, BaseException] | None = None) -> None:
+        scripts = make_trials(small_set())[0].scripts
+        self._inner = ScriptModel({question.question: scripts[question.id] for question in small_set()})
+        self.failures = failures or {}
+        self.requests = 0
+
+    def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+        self.requests += 1
+        if self.requests in self.failures:
+            raise self.failures[self.requests]
+        reply = self._inner.invoke(messages)
+        reply.response_metadata["usage"] = {"input_tokens": 2_500, "output_tokens": 0}  # 0.01달러
+        return reply
+
+
+class Factory:
+    """build_model 자리에 끼운다."""
+
+    def __init__(self, model: Any = None) -> None:
+        self.model = model or Oracle()
+        self.calls: list[tuple[str | None, dict[str, Any]]] = []
+
+    def __call__(self, api_key: str | None, **kwargs: Any) -> Any:
+        self.calls.append((api_key, kwargs))
+        return self.model
+
+
+def api_error(status: int) -> anthropic.APIStatusError:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return anthropic.APIStatusError("가짜 오류", response=httpx2.Response(status, request=request), body=None)
+
+
+@pytest.fixture
+def bench(agent_env: AgentDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """작은 세트가 든 문항 폴더와, 그 문항으로 돌 수 있게 맞춘 환경. 문항 폴더를 돌려준다."""
+    folder = tmp_path / "questions"
+    folder.mkdir()
+    for split in ("dev", "test"):
+        dump_questions(questions_path(folder, split), small_set())
+    monkeypatch.setattr(cli, "QUESTIONS_DIR", folder)
+    monkeypatch.setattr(scope, "scope_mismatches", lambda conn: [])  # 임시 스키마에는 거래가 없다
+    monkeypatch.setattr(conditions, "git_state", lambda: ("a" * 40, False))
+    return folder
+
+
+def refused(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
+    """모델을 만들기 전에 1로 끝나는지 보고, 화면에 찍힌 글을 돌려준다."""
+    factory = Factory()
+    assert cli.main(argv, model_factory=factory) == 1
+    assert factory.calls == []
+    return capsys.readouterr().err
+
+
+# ---- run과 grade
+
+
+def test_run_then_grade(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    factory = Factory()
+    assert cli.main(RUN, model_factory=factory) == 0
+    assert factory.calls == [(FAKE_MODEL_KEY, {"limits": SqlLimits(), "model": DEFAULT_MODEL})]
+    said = capsys.readouterr().err
+    assert "실행 dev-1: dev 세트 6문항 × 1회 = 6번, 남은 것 6번. 쓴 돈은 이 실행 0.00/5달러" in said
+    assert "가짜 답 시험을 지났습니다. 정답 6번은 모두 맞고" in said
+    assert "[6/6] F08 1회차: 답" in said and "evaluate grade dev-1" in said
+
+    folder = runs_dir / "dev-1"
+    records = read_records(folder / "records.jsonl")
+    assert [record["question_id"] for record in records] == ["A01", "A02", "B01", "D01", "F01", "F08"]
+    assert {(record["commit"], record["uncommitted"]) for record in records} == {("a" * 40, False)}
+
+    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 1.5})
+    assert cli.main(["grade", "dev-1"], model_factory=factory) == 0
+    assert len(factory.calls) == 1  # 채점은 모델을 만들지 않는다
+    assert "6번을 채점해 6번 맞았습니다." in capsys.readouterr().err
+    grades = [json.loads(line) for line in (folder / "grades.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(line["question_id"], line["correct"]) for line in grades] == [(r["question_id"], True) for r in records]
+    assert [line["grounding"] for line in grades] == ["exact", "rounded", "rounded", "exact", None, None]
+    summary = (folder / "summary.md").read_text(encoding="utf-8")
+    assert summary.startswith("# 평가 결과: dev-1\n") and "| **앞 다섯 범주 합** | 4 | 4 | 100.0% | 0 |" in summary
+    assert "이 실행에 쓴 돈은 모두 0.1100달러입니다" in summary
+    assert "v0.2에 지금까지 쓴 돈은 1.61달러이고 상한은 30달러입니다." in summary  # ask에 쓴 1.5달러까지
+
+
+def test_screen_never_shows_a_question_or_an_answer(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for argv in (RUN, ["grade", "dev-1"], ["check"]):
+        assert cli.main(argv, model_factory=Factory()) == 0
+    printed = capsys.readouterr()
+    for secret in ("질문 글", "가온타운", "1234", "SELECT"):
+        assert secret not in printed.out + printed.err
+
+
+def test_same_command_picks_up_where_it_stopped(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stopping = Factory(Oracle({4: api_error(401)}))  # 둘째 문항의 둘째 요청
+    assert cli.main(RUN, model_factory=stopping) == 1
+    said = capsys.readouterr().err
+    assert "멈췄습니다: 모델 키가 맞지 않습니다(401)" in said and "같은 명령을 다시 돌리면 남은 것부터 잇습니다" in said
+    assert cli.main(["grade", "dev-1"]) == 0
+    assert "**아직 5번이 남은 실행입니다." in (runs_dir / "dev-1" / "summary.md").read_text(encoding="utf-8")
+
+    capsys.readouterr()
+    again = Factory()
+    assert cli.main(RUN, model_factory=again) == 0
+    assert "남은 것 5번. 쓴 돈은 이 실행 0.03/5달러, v0.2 전체 0.03/30달러" in capsys.readouterr().err
+    assert again.model.requests == 9  # 남은 다섯 문항: SQL을 쓰는 넷은 두 번, F01은 한 번
+    done = Factory()
+    assert cli.main(RUN, model_factory=done) == 0
+    assert done.calls == []  # 다 돌았으면 모델을 만들지도 않는다
+
+
+def test_pilot_and_test_sets(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["run", "pilot", "--set", "pilot", "--max-usd", "3"], model_factory=Factory()) == 0
+    assert "pilot 세트 4문항 × 1회 = 4번" in capsys.readouterr().err
+    assert cli.main(["run", "test", "--set", "test", "--max-usd", "9"], model_factory=Factory()) == 0
+    assert "test 세트 6문항 × 3회 = 18번" in capsys.readouterr().err
+    assert cli.main(["grade", "test"]) == 0
+    assert "## 통과 기준" in (runs_dir / "test" / "summary.md").read_text(encoding="utf-8")
+
+
+def test_limit_of_the_run_is_what_the_command_says(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["run", "dev-1", "--set", "dev", "--max-usd"]
+    assert cli.main([*argv, "1.02"], model_factory=Factory()) == 1
+    said = capsys.readouterr().err
+    # 0.02달러를 쓴 첫 문항 뒤에 1.00달러가 남아 둘째까지 시작하고, 0.04달러에서 멈춘다.
+    assert "이 실행의 상한 1.02달러까지 1달러가 남지 않았습니다(쓴 돈 0.04달러)" in said
+    assert cli.main([*argv, "2"], model_factory=Factory()) == 0
+
+
+def test_money_spent_elsewhere_counts(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 29.5})
+    factory = Factory()
+    assert cli.main(RUN, model_factory=factory) == 1
+    assert "v0.2 전체의 상한 30달러까지 1달러가 남지 않았습니다(쓴 돈 29.50달러)" in capsys.readouterr().err
+    assert factory.model.requests == 0
+
+
+def test_keys_never_reach_the_records(bench: Path, runs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Leaking(Oracle):
+        """답 글에 키 둘을 적는다."""
+
+        def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+            reply = super().invoke(messages)
+            for block in reply.content:
+                block["text"] = block["text"].replace("가짜 답", f"{FAKE_MODEL_KEY} {FAKE_KEY}")
+            return reply
+
+    monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", FAKE_KEY)
+    assert cli.main(RUN, model_factory=Factory(Leaking())) == 0
+    text = (runs_dir / "dev-1" / "records.jsonl").read_text(encoding="utf-8")
+    assert "*** ***" in text and FAKE_MODEL_KEY not in text and FAKE_KEY not in text
+
+
+def test_repeats_and_model_can_be_given(bench: Path, runs_dir: Path) -> None:
+    class Haiku(Oracle):
+        def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+            reply = super().invoke(messages)
+            reply.response_metadata["model"] = "claude-haiku-5-5"
+            return reply
+
+    factory = Factory(Haiku())
+    assert cli.main([*RUN, "--repeats", "2", "--model", "claude-haiku-5-5"], model_factory=factory) == 0
+    assert factory.calls[0][1]["model"] == "claude-haiku-5-5"
+    records = read_records(runs_dir / "dev-1" / "records.jsonl")
+    assert len(records) == 12 and records[0]["cost_usd"] == 0.0005  # 2,500토큰 두 번, 100만에 0.10달러
+
+
+# ---- 모델을 부르기 전에 멈추는 경우
+
+
+def test_key_and_price_are_checked_before_the_database(
+    bench: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
+    assert "claude-unknown-9의 가격이 가격표" in refused([*RUN, "--model", "claude-unknown-9"], capsys)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", " ")
+    assert "ANTHROPIC_API_KEY가 없습니다" in refused(RUN, capsys)
+
+
+def test_database_with_another_scope_is_refused(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scope, "scope_mismatches", lambda conn: ["DB의 계약월이 다릅니다."])
+    for argv in (RUN, ["grade", "dev-1"], ["check"]):
+        assert "DB의 계약월이 다릅니다." in refused(argv, capsys)
+    assert not runs_dir.exists()
+
+
+def test_account_or_sort_rule_other_than_decided_is_refused(
+    bench: Path, agent_env: AgentDb, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ask와 같은 확인이다(tests/test_ask.py). 채점도 모델이 쓴 SQL을 돌리므로 같은 계정으로만 한다."""
+    commands = (RUN, ["grade", "dev-1"], ["check"])
+    role = sql.Identifier(agent_env.user)
+    agent_env.owner.execute(sql.SQL("GRANT INSERT ON apt_trade TO {}").format(role))
+    for argv in commands:
+        assert "정한 것 밖의 권한이 있습니다" in refused(argv, capsys)
+    agent_env.owner.execute(sql.SQL("REVOKE INSERT ON apt_trade FROM {}").format(role))
+    monkeypatch.setattr(db, "EXPECTED_DB_LOCALE", ("c", "en_US.utf8"))
+    for argv in commands:
+        assert "글자 정렬 규칙이 builtin C.UTF-8입니다" in refused(argv, capsys)
+    assert not runs_dir.exists()
+
+
+def test_database_that_gives_other_answers_is_refused(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(RUN, model_factory=Factory(Oracle({1: api_error(401)}))) == 1
+    path = questions_path(bench, "dev")
+    path.write_text(path.read_text(encoding="utf-8").replace("[[1234]]", "[[4321]]"), encoding="utf-8")
+    capsys.readouterr()
+    said = refused(["run", "dev-2", "--set", "dev", "--max-usd", "5"], capsys)
+    assert "문항 파일과 DB가 다른 점이 1개입니다" in said and "A01: 정답 SQL의 결과가 파일의 정답과 다릅니다." in said
+    assert "4321" not in said
+    assert "A01: 정답 SQL의 결과가" in refused(["check"], capsys)
+
+
+def test_check_covers_both_files(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["check"], model_factory=Factory()) == 0
+    assert "12문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다." in capsys.readouterr().err
+    path = questions_path(bench, "test")
+    path.write_text(path.read_text(encoding="utf-8").replace("[[1234]]", "[[4321]]"), encoding="utf-8")
+    assert "A01: 정답 SQL의 결과가" in refused(["check"], capsys)
+
+
+def test_grader_that_fails_the_fake_answers_is_refused(
+    bench: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "selfcheck", lambda questions, tool: ({"정답": 1}, ["정답, A01: 틀렸다고 채점했습니다."]))
+    for argv in (RUN, ["check"]):
+        said = refused(argv, capsys)
+        assert "가짜 답 시험에서 어긋난 것이 1개입니다. 정답, A01: 틀렸다고 채점했습니다." in said
+
+
+def test_run_with_other_conditions_is_refused(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    capsys.readouterr()
+    assert "repeats: 처음 1, 지금 2" in refused([*RUN, "--repeats", "2"], capsys)
+
+
+def test_test_set_with_uncommitted_changes_is_refused(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(conditions, "git_state", lambda: ("a" * 40, True))
+    assert "커밋하지 않은 변경이 없는 저장소에서만" in refused(["run", "t", "--set", "test", "--max-usd", "9"], capsys)
+    assert not (runs_dir / "t").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", "ask", "--set", "dev", "--max-usd", "3"],  # ask의 기록이 드는 폴더다
+        ["run", "../밖", "--set", "dev", "--max-usd", "3"],
+        ["run", "a/b", "--set", "dev", "--max-usd", "3"],
+        ["run", "", "--set", "dev", "--max-usd", "3"],
+        ["run", "dev-1", "--set", "dev"],  # 상한은 적어야 한다
+        ["run", "dev-1", "--max-usd", "3"],
+        ["run", "dev-1", "--set", "dev", "--max-usd", "0"],
+        ["run", "dev-1", "--set", "dev", "--max-usd", "nan"],
+        ["run", "dev-1", "--set", "dev", "--max-usd", "inf"],
+        ["run", "dev-1", "--set", "dev", "--max-usd", "삼"],
+        ["run", "dev-1", "--set", "dev", "--max-usd", "3", "--repeats", "0"],
+        ["run", "dev-1", "--set", "dev", "--max-usd", "3", "--repeats", "1.5"],
+        ["run", "dev-1", "--set", "all", "--max-usd", "3"],
+        ["grade", "ask"],
+        [],
+    ],
+)
+def test_malformed_commands_are_refused(argv: list[str], runs_dir: Path) -> None:
+    with pytest.raises(SystemExit) as caught:
+        cli.main(argv, model_factory=Factory())
+    assert caught.value.code == 2 and not runs_dir.exists()
+
+
+# ---- 채점을 못 하는 경우와 쓰지 않는 경우
+
+
+def test_grading_needs_the_run_its_records_and_the_same_questions(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert "조건 파일이 없습니다" in refused(["grade", "never-run"], capsys)
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    records = runs_dir / "dev-1" / "records.jsonl"
+    kept = records.read_bytes()
+    records.write_bytes(b"")
+    assert "채점할 기록이 없습니다" in refused(["grade", "dev-1"], capsys)
+    records.write_bytes(kept[:-10])
+    assert "6번째 줄을 읽지 못했습니다" in refused(["grade", "dev-1"], capsys)
+    records.write_bytes(kept)
+    path = questions_path(bench, "dev")
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert "이 실행을 시작할 때의 파일과 다릅니다" in refused(["grade", "dev-1"], capsys)
+    assert not (runs_dir / "dev-1" / "summary.md").exists()
+
+
+def test_grading_uses_the_limits_of_the_run_and_checks_the_answers(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """그 실행이 두 행까지 받았다면 세 행짜리 정답(D01)은 그 제한으로 나올 수 없으므로 채점을 시작하지 않는다."""
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    path = runs_dir / "dev-1" / "conditions.json"
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["same"]["sql_limits"]["max_rows"] == 50
+    written["same"]["sql_limits"]["max_rows"] = 2
+    path.write_text(json.dumps(written), encoding="utf-8")
+    capsys.readouterr()
+    said = refused(["grade", "dev-1"], capsys)
+    assert "문항 파일과 DB가 다른 점이 1개입니다" in said and "D01: SQL이 오류를 냈거나 결과가" in said
+    assert not (runs_dir / "dev-1" / "grades.jsonl").exists()
+
+
+def test_grading_twice_gives_the_same_grades(bench: Path, runs_dir: Path) -> None:
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    records = runs_dir / "dev-1" / "records.jsonl"
+    before = records.read_bytes()
+    assert cli.main(["grade", "dev-1"]) == 0
+    first = (runs_dir / "dev-1" / "grades.jsonl").read_bytes()
+    assert cli.main(["grade", "dev-1"]) == 0
+    assert (runs_dir / "dev-1" / "grades.jsonl").read_bytes() == first
+    assert records.read_bytes() == before  # 채점은 기록을 고치지 않는다
+
+
+def test_out_writes_a_copy_for_the_repository(bench: Path, runs_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path / "results" / "v0.2"
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    assert cli.main(["grade", "dev-1", "--out", str(out)]) == 0
+    assert sorted(path.name for path in out.iterdir()) == ["dev-1_grades.jsonl", "dev-1_summary.md"]
+    for name in ("grades.jsonl", "summary.md"):
+        assert (out / f"dev-1_{name}").read_bytes() == (runs_dir / "dev-1" / name).read_bytes()
+
+
+@pytest.mark.parametrize("leak", [FAKE_MODEL_KEY, FAKE_KEY, "sk-" + "ant-" + "x" * 8])
+def test_results_with_a_key_in_them_are_not_written(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, leak: str
+) -> None:
+    monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", FAKE_KEY)
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    records = runs_dir / "dev-1" / "records.jsonl"
+    records.write_text(
+        records.read_text(encoding="utf-8").replace("SELECT 1234", f"SELECT '{leak}', 1234"), encoding="utf-8"
+    )
+    said = refused(["grade", "dev-1", "--out", str(runs_dir / "out")], capsys)
+    assert "인증키나 그 모양의 글이 들어 있습니다" in said and leak not in said
+    assert not (runs_dir / "dev-1" / "grades.jsonl").exists() and not (runs_dir / "out").exists()
+
+
+# ---- DB가 없을 때
+
+
+def test_unreachable_database_is_reported(
+    bench: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("POSTGRES_PORT", "1")
+    assert "DB에 연결하지 못했거나 연결이 끊겼습니다" in refused(RUN, capsys)
+
+
+def test_database_lost_in_the_middle_stops_the_run(
+    bench: Path, agent_env: AgentDb, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Cutting(Oracle):
+        """셋째 요청(둘째 문항의 첫 요청)을 받으면 서버 쪽에서 이 계정의 연결을 끊는다."""
+
+        def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+            reply = super().invoke(messages)
+            if self.requests == 3:
+                agent_env.owner.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = %s", (agent_env.user,)
+                )
+            return reply
+
+    assert cli.main(RUN, model_factory=Factory(Cutting())) == 1
+    assert "멈췄습니다: DB 연결이 끊겼습니다" in capsys.readouterr().err
+    records = read_records(runs_dir / "dev-1" / "records.jsonl")
+    assert [(r["question_id"], r["outcome"], r["cost_usd"]) for r in records] == [
+        ("A01", "answer", 0.02),
+        ("A02", None, 0.01),
+    ]
+    assert cli.main(RUN, model_factory=Factory()) == 0  # 다시 돌리면 끊긴 문항부터 잇는다

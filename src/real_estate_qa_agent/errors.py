@@ -58,3 +58,8 @@ class AgentSetupError(IngestError):
 
 class QuestionSetError(IngestError):
     """평가용 문항을 만들거나 읽지 못했거나, 파일의 정답이 DB에서 다시 구한 값과 다르다."""
+
+
+class EvaluateError(IngestError):
+    """평가 실행을 시작하거나 채점할 수 없다. 기록 파일이 깨졌거나, 이어 하려는 실행의 조건이 처음과 다르거나,
+    비용 상한에 닿았거나, 가짜 답 시험을 지나지 못했다."""

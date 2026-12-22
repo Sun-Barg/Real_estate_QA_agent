@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import anthropic
+import psycopg
 import pytest
 from conftest import AgentDb
 from fake_model import (
@@ -34,7 +36,8 @@ from real_estate_qa_agent.config import load_settings
 from real_estate_qa_agent.errors import AgentSetupError
 from real_estate_qa_agent.graph import Agent
 from real_estate_qa_agent.model import DEFAULT_MODEL, build_model
-from real_estate_qa_agent.sqltool import SqlLimits, SqlResult
+from real_estate_qa_agent.records import append_record, read_records
+from real_estate_qa_agent.sqltool import SqlLimits, SqlResult, SqlTool
 
 QUESTION = "2024년 7월 종로구 거래는 몇 건인가요?"
 COUNT_SQL = 'SELECT count(*) AS "거래 건수" FROM apt_trade_not_cancelled'
@@ -99,7 +102,8 @@ def test_trace_adds_the_sql_and_what_was_spent(loaded_env: AgentDb, capsys) -> N
     assert out.startswith("-- SQL 1 (")
     assert f"초, 1행)\n{COUNT_SQL}\n" in out
     assert "-- 모델 fake-model-for-tests, 프롬프트 판 1, 요청 2번, SQL 1번, " in out
-    assert "-- 토큰: 입력 200, 캐시에 씀 0, 캐시에서 읽음 0, 출력 40" in out
+    # 200×4 + 40×20 = 1,600 (100만분의 1달러)
+    assert "-- 토큰: 입력 200, 캐시에 씀 0, 캐시에서 읽음 0, 출력 40. 비용 0.0016달러" in out
 
 
 def test_model_factory_gets_the_key_the_limits_and_the_model_name(loaded_env: AgentDb) -> None:
@@ -147,6 +151,44 @@ def test_question_is_trimmed_and_may_be_as_long_as_the_cap(loaded_env: AgentDb) 
     longest = "가" * MAX_QUESTION_CHARS
     assert ask.main([f"  {longest}\n"], model_factory=factory) == 0
     assert factory.model.calls[0][1].content == longest
+
+
+# ---- 기록과 비용
+
+
+def test_every_question_leaves_a_record(loaded_env: AgentDb, runs_dir: Path) -> None:
+    ask.main([QUESTION], model_factory=answering())
+    ask.main([QUESTION], model_factory=Factory([ai_empty("refusal")]))
+    first, second = read_records(runs_dir / "ask" / "records.jsonl")
+    assert (first["question"], first["outcome"], first["cost_usd"]) == (QUESTION, "answer", 0.0016)
+    assert (first["sql"][0]["query"], first["sql"][0]["rows"]) == (COUNT_SQL, [[2]])
+    assert first["answer"]["answer_text"] == ANSWER_TEXT and first["prompt_version"] == 1
+    assert first["elapsed_s"] > 0
+    assert (second["outcome"], second["cost_usd"]) == ("refusal", 0.0008)
+
+
+def test_money_spent_before_the_run_broke_off_is_recorded(
+    loaded_env: AgentDb, runs_dir: Path, capsys, monkeypatch
+) -> None:
+    def cut(self: SqlTool, query: str) -> SqlResult:
+        raise psycopg.OperationalError("가짜 연결 끊김")
+
+    monkeypatch.setattr(SqlTool, "run", cut)
+    assert ask.main([QUESTION], model_factory=answering()) == 1
+    assert "가짜 연결 끊김" in capsys.readouterr().err
+    (record,) = read_records(runs_dir / "ask" / "records.jsonl")
+    assert (record["outcome"], record["cost_usd"], len(record["calls"])) == (None, 0.0008, 1)
+
+
+def test_key_is_masked_in_the_record(loaded_env: AgentDb, runs_dir: Path) -> None:
+    ask.main([QUESTION], model_factory=Factory([ai_answer(answer_text=f"키는 {FAKE_MODEL_KEY}입니다.")]))
+    assert FAKE_MODEL_KEY not in (runs_dir / "ask" / "records.jsonl").read_text(encoding="utf-8")
+
+
+def test_answer_from_another_model_is_a_warning(loaded_env: AgentDb, capsys) -> None:
+    assert ask.main([QUESTION], model_factory=answering()) == 0
+    warned = f"요청한 모델은 {DEFAULT_MODEL}인데 fake-model-for-tests이(가) 답했습니다."
+    assert warned in capsys.readouterr().err
 
 
 # ---- 답이 아닌 채 끝날 때
@@ -206,6 +248,19 @@ def test_missing_model_key_stops_before_the_database(agent_env: AgentDb, capsys,
     monkeypatch.setenv("ANTHROPIC_API_KEY", " ")
     monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
     assert "ANTHROPIC_API_KEY가 없습니다" in refused([QUESTION], capsys)
+
+
+def test_model_without_a_price_is_refused(agent_env: AgentDb, capsys) -> None:
+    assert "claude-unknown-9의 가격이 가격표" in refused(["--model", "claude-unknown-9", QUESTION], capsys)
+
+
+def test_spent_limit_of_the_version_is_refused(agent_env: AgentDb, runs_dir: Path, capsys) -> None:
+    """평가 실행에 쓴 돈까지 더한다."""
+    append_record(runs_dir / "test" / "records.jsonl", {"cost_usd": 28.0})
+    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 1.5})
+    said = refused([QUESTION], capsys)
+    assert "v0.2 전체의 상한 30달러까지 1달러가 남지 않았습니다(쓴 돈 29.50달러)." in said
+    assert len(read_records(runs_dir / "ask" / "records.jsonl")) == 1  # 부르지 않았으면 기록도 없다
 
 
 @pytest.mark.parametrize(

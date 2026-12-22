@@ -1,0 +1,253 @@
+"""평가의 명령줄. 하는 일은 패키지 설명(__init__.py)에 적었다."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import re
+import sys
+from collections.abc import Sequence
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+import psycopg
+
+from .. import db, records, scope
+from ..ask import ModelFactory
+from ..config import Settings, load_settings
+from ..errors import AgentSetupError, EvaluateError, IngestError
+from ..graph import Agent
+from ..logs import configure_logging
+from ..meter import Meter
+from ..model import DEFAULT_MODEL, build_model
+from ..pricing import price_of
+from ..prompt import load_prompt
+from ..questions import QUESTIONS_DIR, SPLITS, questions_path
+from ..questions.check import set_problems
+from ..questions.spec import Question, load_questions
+from ..report import KST
+from ..role import check_agent_role
+from ..sqltool import SqlLimits, SqlTool
+from . import REPEATS, SETS, pick
+from .conditions import build_conditions, open_run, questions_sha256, read_conditions
+from .runner import Budget, Runner, make_jobs, remaining
+from .selfcheck import selfcheck
+from .summary import build_summary, grade_all, grade_line
+
+log = logging.getLogger("real_estate_qa_agent")
+
+GRADES_FILE = "grades.jsonl"
+SUMMARY_FILE = "summary.md"
+_RUN_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+# Anthropic 키의 앞부분. .env의 키가 아닌 다른 키가 섞여도 알아보려는 것이다.
+_KEY_SHAPE = re.compile(r"sk-ant-[A-Za-z0-9_-]{4}")
+
+
+def _confirm_answers(tool: SqlTool, questions: Sequence[Question]) -> None:
+    """정답 SQL의 결과가 지금 DB에서도 파일의 정답과 같은지. 다르면 멈춘다."""
+    problems = set_problems(tool, questions)
+    if problems:
+        raise EvaluateError(
+            f"문항 파일과 DB가 다른 점이 {len(problems)}개입니다. 이 DB로는 돌리지도 채점하지도 않습니다. "
+            + " ".join(problems)
+        )
+
+
+def _confirm_grader(tool: SqlTool, questions: Sequence[Question]) -> None:
+    """가짜 답 시험. 하나라도 어긋나면 멈춘다."""
+    counts, problems = selfcheck(questions, tool)
+    if problems:
+        raise EvaluateError(f"가짜 답 시험에서 어긋난 것이 {len(problems)}개입니다. " + " ".join(problems))
+    log.info(
+        "가짜 답 시험을 지났습니다. 정답 %d번은 모두 맞고, 나머지는 모두 틀리다고 채점했습니다(%s).",
+        counts.pop("정답"),
+        ", ".join(f"{name} {number}번" for name, number in counts.items()),
+    )
+
+
+def _check(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
+    questions = [q for split in SPLITS for q in load_questions(questions_path(QUESTIONS_DIR, split))]
+    tool = SqlTool(conn)
+    _confirm_answers(tool, questions)
+    log.info("%d문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다.", len(questions))
+    _confirm_grader(tool, questions)
+    return 0
+
+
+def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
+    path = questions_path(QUESTIONS_DIR, SETS[args.set])
+    questions = pick(args.set, load_questions(path))
+    repeats = args.repeats or REPEATS[args.set]
+    limits, folder = SqlLimits(), records.RUNS_DIR / args.name
+    conditions = build_conditions(
+        set_name=args.set,
+        questions_file=path,
+        questions=questions,
+        repeats=repeats,
+        model=args.model,
+        limits=limits,
+        prompt=load_prompt(),
+        server=conn.execute("SHOW server_version").fetchone()[0].split()[0],
+        now=datetime.now(KST),
+    )
+    open_run(folder, conditions)
+    tool, jobs = SqlTool(conn, limits), make_jobs(questions, repeats)
+    budget = Budget(root=records.RUNS_DIR, folder=folder, run_limit=args.max_usd)
+    fresh, failed_once = remaining(jobs, records.read_records(folder / records.RECORDS_FILE))
+    spent, total = budget.spent()
+    log.info(
+        "실행 %s: %s 세트 %d문항 × %d회 = %d번, 남은 것 %d번. 쓴 돈은 이 실행 %.2f/%s달러, v0.2 전체 %.2f/%s달러.",
+        args.name,
+        args.set,
+        len(questions),
+        repeats,
+        len(jobs),
+        len(fresh) + len(failed_once),
+        spent,
+        args.max_usd,
+        total,
+        records.TOTAL_LIMIT_USD,
+    )
+    if fresh or failed_once:
+        _confirm_answers(tool, questions)
+        _confirm_grader(tool, questions)
+        meter = Meter(args.model_factory(settings.model_key, limits=limits, model=args.model), args.model)
+        # 이어 하는 사이에 커밋이 바뀔 수 있어(dev) 기록마다 적는다.
+        stamp = {name: conditions["noted"][name] for name in ("commit", "uncommitted")}
+        secrets = (settings.model_key, settings.service_key)
+        stopped = Runner(Agent(meter, tool), meter, jobs, budget, stamp=stamp, secrets=secrets).run()
+        if stopped:
+            log.error(
+                "멈췄습니다: %s. 까닭을 없앤 뒤 같은 명령을 다시 돌리면 남은 것부터 잇습니다"
+                "(상한에 닿았으면 --max-usd를 올립니다).",
+                stopped,
+            )
+            return 1
+    log.info("다 돌렸습니다. 채점: uv run python -m real_estate_qa_agent.evaluate grade %s", args.name)
+    return 0
+
+
+def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
+    folder = records.RUNS_DIR / args.name
+    conditions = read_conditions(folder)
+    same = conditions["same"]
+    path = questions_path(QUESTIONS_DIR, SETS[same["set"]])
+    if questions_sha256(path) != same["questions_sha256"]:
+        raise EvaluateError(f"{path.as_posix()}이(가) 이 실행을 시작할 때의 파일과 다릅니다. 채점하지 않습니다.")
+    found = records.read_records(folder / records.RECORDS_FILE)
+    if not found:
+        raise EvaluateError(f"{args.name}에는 채점할 기록이 없습니다.")
+    questions = pick(same["set"], load_questions(path))
+    # 답에 적힌 SQL은 그 실행이 쓴 제한으로 다시 돌린다.
+    tool, jobs = SqlTool(conn, SqlLimits(**same["sql_limits"])), make_jobs(questions, same["repeats"])
+    _confirm_answers(tool, questions)
+    graded = grade_all(jobs, found, tool.run)
+    grades = "".join(json.dumps(grade_line(item), ensure_ascii=False) + "\n" for item in graded)
+    summary = build_summary(
+        args.name,
+        conditions,
+        jobs,
+        found,
+        graded,
+        spent_total=records.spent_usd(records.RUNS_DIR),
+        total_limit=records.TOTAL_LIMIT_USD,
+        now=datetime.now(KST),
+    )
+    for text in (grades, summary):
+        if any(key in text for key in (settings.model_key, settings.service_key) if key) or _KEY_SHAPE.search(text):
+            raise EvaluateError("채점 결과에 인증키나 그 모양의 글이 들어 있습니다. 쓰지 않고 멈춥니다.")
+    targets = [(folder / GRADES_FILE, folder / SUMMARY_FILE)]
+    if args.out is not None:
+        args.out.mkdir(parents=True, exist_ok=True)
+        targets.append((args.out / f"{args.name}_{GRADES_FILE}", args.out / f"{args.name}_{SUMMARY_FILE}"))
+    for grades_path, summary_path in targets:
+        grades_path.write_text(grades, encoding="utf-8", newline="\n")
+        summary_path.write_text(summary, encoding="utf-8", newline="\n")
+        log.info("채점 결과를 썼습니다: %s, %s", summary_path.as_posix(), grades_path.as_posix())
+    counted = [item for item in graded if item.counted]
+    log.info("%d번을 채점해 %d번 맞았습니다.", len(counted), sum(item.grade.correct for item in counted))
+    return 0
+
+
+def _run_name(text: str) -> str:
+    if not _RUN_NAME.fullmatch(text) or text == records.ASK_RUN:
+        raise argparse.ArgumentTypeError(
+            f"실행 이름은 소문자, 숫자, 점, 밑줄, 붙임표로 적고 {records.ASK_RUN}는 쓸 수 없습니다: {text!r}"
+        )
+    return text
+
+
+def _dollars(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        value = Decimal("NaN")
+    if not value.is_finite() or value <= 0:
+        raise argparse.ArgumentTypeError(f"0보다 큰 달러 금액을 적습니다: {text!r}")
+    return value
+
+
+def _count(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"1 이상의 정수를 적습니다: {text!r}")
+    return int(text)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m real_estate_qa_agent.evaluate",
+        description="평가용 질문 세트로 에이전트를 돌리고 채점한다. run만 Claude API를 부르고 요금이 나온다.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="가짜 답으로 실행기와 채점기를 끝까지 돌려 본다. 요금 없음")
+    run = commands.add_parser("run", help="세트를 돌리고 기록한다. Claude API를 부르고 요금이 나온다")
+    run.add_argument("name", type=_run_name, help="실행 이름. 같은 이름으로 다시 돌리면 남은 것부터 잇는다")
+    run.add_argument("--set", choices=SETS, required=True, help="pilot(dev에서 범주마다 하나), dev, test")
+    run.add_argument(
+        "--max-usd", type=_dollars, required=True, help="이 실행에 쓸 돈의 상한(달러). 이어 할 때는 앞에 쓴 돈까지 센다"
+    )
+    defaults = ", ".join(f"{name} {number}" for name, number in REPEATS.items())
+    run.add_argument("--repeats", type=_count, help=f"문항마다 돌릴 횟수 (기본 {defaults})")
+    run.add_argument("--model", default=DEFAULT_MODEL, help=f"모델 이름 (기본 {DEFAULT_MODEL})")
+    grade = commands.add_parser("grade", help="기록을 채점하고 요약을 쓴다. 요금 없음")
+    grade.add_argument("name", type=_run_name, help="채점할 실행의 이름")
+    grade.add_argument("--out", type=Path, help="결과를 이 폴더에도 쓴다(저장소에 올릴 시험 세트의 결과)")
+    for command, function in ((check, _check), (run, _run), (grade, _grade)):
+        command.set_defaults(function=function)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | None = None) -> int:
+    """model_factory는 테스트가 가짜 모델을 끼울 때만 준다(build_model과 같은 인자를 받는다)."""
+    args = _parser().parse_args(argv)
+    args.model_factory = model_factory or build_model
+    settings = load_settings()
+    configure_logging((settings.model_key, settings.agent_db.password, settings.db.password, settings.service_key))
+    try:
+        if args.command == "run":
+            if not settings.model_key:
+                raise AgentSetupError("ANTHROPIC_API_KEY가 없습니다. .env에 적어 주세요.")
+            price_of(args.model)
+        with db.connect(settings.agent_db) as conn:
+            db.check_db_locale(conn)
+            check_agent_role(conn)
+            mismatches = scope.scope_mismatches(conn)
+            if mismatches:
+                raise EvaluateError(" ".join(mismatches))
+            return args.function(args, settings, conn)
+    except IngestError as exc:
+        log.error("%s", exc)
+        return 1
+    except psycopg.OperationalError as exc:
+        log.error(
+            "DB에 연결하지 못했거나 연결이 끊겼습니다. docker compose up -d --wait로 DB를 띄웠는지, "
+            "python -m real_estate_qa_agent.role 로 읽기 전용 계정을 만들었는지 확인하세요: %s",
+            str(exc).strip(),
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

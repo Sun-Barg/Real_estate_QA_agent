@@ -1,0 +1,137 @@
+"""실행의 조건 파일(conditions.json)과 이어 하기 전의 대조(2026-12-22에 정한 것 4).
+
+조건이 다른 기록이 한 폴더에 섞이면 그 정답률이 어느 조건의 것인지 말할 수 없다. 그래서 시작할 때 조건을 쓰고, 이어
+할 때 다시 구한 조건과 하나라도 다르면 시작하지 않는다.
+
+- same: 이어 할 때 견주는 것. 시험 세트는 여기에 커밋도 들어가고, 커밋하지 않은 변경이 있으면 시작하지 않는다.
+- noted: 적어만 두는 것. dev는 커밋하지 않은 채로도 돌리므로 커밋을 견주지 않는다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
+from datetime import datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any
+
+from .. import model as model_settings
+from ..answer import ANSWER_SCHEMA
+from ..errors import EvaluateError
+from ..prompt import SystemPrompt
+from ..questions.spec import Question
+from ..records import RECORDS_FILE
+from ..sqltool import SqlLimits, tool_spec
+
+CONDITIONS_FILE = "conditions.json"
+_PACKAGES = ("langgraph", "langchain-core", "langchain-anthropic", "anthropic", "psycopg")
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _json_sha256(value: object) -> str:
+    return _sha256(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def questions_sha256(path: Path) -> str:
+    """문항 파일의 해시. read_text가 줄 끝을 \\n으로 맞춰 읽으므로 Windows에서 받은 파일도 같은 해시가 나온다."""
+    return _sha256(path.read_text(encoding="utf-8"))
+
+
+def git_state() -> tuple[str | None, bool]:
+    """(커밋, 커밋하지 않은 변경이 있는지). git이 없거나 저장소가 아니면 (None, True)."""
+    outputs = []
+    for command in (("rev-parse", "HEAD"), ("status", "--porcelain")):
+        try:
+            done = subprocess.run(["git", *command], capture_output=True, text=True, encoding="utf-8", check=False)
+        except OSError:
+            return None, True
+        if done.returncode != 0:
+            return None, True
+        outputs.append(done.stdout.strip())
+    return outputs[0], bool(outputs[1])
+
+
+def build_conditions(
+    *,
+    set_name: str,
+    questions_file: Path,
+    questions: Sequence[Question],
+    repeats: int,
+    model: str,
+    limits: SqlLimits,
+    prompt: SystemPrompt,
+    server: str,
+    now: datetime,
+) -> dict[str, Any]:
+    commit, uncommitted = git_state()
+    same: dict[str, Any] = {
+        "set": set_name,
+        "question_ids": [question.id for question in questions],
+        "repeats": repeats,
+        "questions_sha256": questions_sha256(questions_file),
+        "prompt_version": prompt.version,
+        "prompt_sha256": prompt.sha256,
+        "tool_sha256": _json_sha256(tool_spec(limits)),
+        "schema_sha256": _json_sha256(ANSWER_SCHEMA),
+        "model": model,
+        "effort": model_settings.EFFORT,
+        "max_tokens": model_settings.MAX_TOKENS,
+        "max_retries": model_settings.MAX_RETRIES,
+        "timeout_s": model_settings.TIMEOUT_S,
+        "sql_limits": asdict(limits),
+        "packages": {"python": platform.python_version(), **{name: version(name) for name in _PACKAGES}},
+        "postgresql": server,
+    }
+    noted: dict[str, Any] = {
+        "made_at": now.isoformat(timespec="seconds"),
+        "platform": platform.system(),
+        "commit": commit,
+        "uncommitted": uncommitted,
+    }
+    if set_name == "test":
+        if commit is None or uncommitted:
+            raise EvaluateError(
+                "시험 세트는 커밋하지 않은 변경이 없는 저장소에서만 시작합니다. "
+                "어느 코드와 프롬프트로 낸 숫자인지 커밋 하나로 말할 수 있어야 합니다. git status를 보세요."
+            )
+        same["commit"] = commit
+    return {"same": same, "noted": noted}
+
+
+def differences(saved: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
+    """이어 하면 안 되는 까닭: 처음의 조건과 지금의 조건에서 다른 것의 이름과 값."""
+    return [
+        f"{name}: 처음 {saved.get(name)!r}, 지금 {now.get(name)!r}"
+        for name in {**saved, **now}
+        if saved.get(name) != now.get(name)
+    ]
+
+
+def read_conditions(folder: Path) -> dict[str, Any]:
+    path = folder / CONDITIONS_FILE
+    if not path.is_file():
+        raise EvaluateError(f"조건 파일이 없습니다: {path.as_posix()}. 실행 이름을 확인하세요.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def open_run(folder: Path, conditions: Mapping[str, Any]) -> None:
+    """실행 폴더를 만들고 조건을 쓴다. 기록이 있는 실행이면 고쳐 쓰지 않고 처음의 조건과 같은지 견준다."""
+    if (folder / RECORDS_FILE).exists():
+        found = differences(read_conditions(folder)["same"], conditions["same"])
+        if found:
+            raise EvaluateError(
+                f"{folder.name}은(는) 이미 있는 실행이고 조건이 처음과 다릅니다. 섞이지 않게 다른 이름으로 시작하세요. "
+                + " / ".join(found)
+            )
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(conditions, ensure_ascii=False, indent=2) + "\n"
+    (folder / CONDITIONS_FILE).write_text(text, encoding="utf-8", newline="\n")

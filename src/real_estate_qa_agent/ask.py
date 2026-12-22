@@ -1,14 +1,16 @@
 """명령줄: 질문 하나에 답 하나(v0.2 결정 12).
 
     uv run python -m real_estate_qa_agent.ask "2024년 강남구 아파트 매매는 몇 건인가요?"
-    uv run python -m real_estate_qa_agent.ask --trace "..."   # 실행한 SQL과 쓴 토큰도 보인다
+    uv run python -m real_estate_qa_agent.ask --trace "..."   # 실행한 SQL, 쓴 토큰과 비용도 보인다
 
 이 명령은 Claude API를 부른다. 요금이 나오고, .env의 ANTHROPIC_API_KEY가 필요하다. 질문과 SQL 결과가
-Anthropic의 API로 나간다. 공공데이터포털에는 요청하지 않는다.
+Anthropic의 API로 나간다. 공공데이터포털에는 요청하지 않는다. 질문마다 기록 한 줄이 이 PC의
+data/runs/v0.2/ask/records.jsonl에 남는다(records.py).
 
 모델을 부르기 전에 확인하는 것(하나라도 어긋나면 부르지 않고 멈춘다):
 
-- 모델 키가 있다.
+- 모델 키가 있고, 모델이 가격표(pricing.py)에 있다.
+- 평가 실행까지 합쳐 v0.2에 쓴 돈이 상한에서 1달러 넘게 떨어져 있다(records.budget_refusal).
 - DB의 글자 정렬 규칙이 정한 것(내장 C.UTF-8)이다.
 - 접속한 계정이 세 표의 SELECT만 가진 읽기 전용 계정이다(role.check_agent_role).
 
@@ -21,19 +23,25 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 from collections.abc import Callable, Sequence
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 import psycopg
 from langgraph.errors import GraphRecursionError
 
-from . import db, scope
+from . import db, records, scope
 from .answer import render_answer
 from .config import load_settings
-from .errors import AgentSetupError, IngestError
+from .errors import AgentSetupError, EvaluateError, IngestError
 from .graph import OUTCOME_LABELS, Agent, AgentRun, Outcome
 from .logs import configure_logging, redact
+from .meter import Meter
 from .model import DEFAULT_MODEL, ChatModel, build_model
+from .pricing import price_of
+from .report import KST
 from .role import check_agent_role
 from .sqltool import SqlLimits, SqlTool
 
@@ -45,8 +53,8 @@ MAX_QUESTION_CHARS = 1_000
 ModelFactory = Callable[..., ChatModel]
 
 
-def render_run(run: AgentRun, *, trace: bool = False) -> str:
-    """실행 하나를 화면에 보일 글로 만든다. 답이 아니면 끝난 사유를 보인다."""
+def render_run(run: AgentRun, *, trace: bool = False, cost_usd: Decimal = Decimal(0)) -> str:
+    """실행 하나를 화면에 보일 글로 만든다. 답이 아니면 끝난 사유를 보인다. 비용은 trace일 때만 보인다."""
     lines = []
     if trace:
         for number, result in enumerate(run.sql_results, start=1):
@@ -65,9 +73,29 @@ def render_run(run: AgentRun, *, trace: bool = False) -> str:
             f"-- 모델 {run.model}, 프롬프트 판 {run.prompt_version}, 요청 {usage.requests}번, "
             f"SQL {len(run.sql_results)}번, {run.elapsed_s:.1f}초",
             f"-- 토큰: 입력 {usage.input_tokens}, 캐시에 씀 {usage.cache_creation_input_tokens}, "
-            f"캐시에서 읽음 {usage.cache_read_input_tokens}, 출력 {usage.output_tokens}",
+            f"캐시에서 읽음 {usage.cache_read_input_tokens}, 출력 {usage.output_tokens}. 비용 {cost_usd:.4f}달러",
         ]
     return "\n".join(lines)
+
+
+def ask_and_record(agent: Agent, meter: Meter, question: str, *, secrets: Sequence[str | None]) -> AgentRun:
+    """질문 하나를 묻고 기록 한 줄을 남긴다. 도중에 끊겨도 그때까지 쓴 돈은 적는다."""
+    run: AgentRun | None = None
+    started_at, clock = datetime.now(KST), time.perf_counter()
+    try:
+        run = agent.ask(question)
+        return run
+    finally:
+        record = records.make_record(
+            question,
+            run,
+            meter.calls,
+            started_at=started_at,
+            elapsed_s=time.perf_counter() - clock,
+            prompt_version=agent.prompt.version,
+            prompt_sha256=agent.prompt.sha256,
+        )
+        records.append_record(records.RUNS_DIR / records.ASK_RUN / records.RECORDS_FILE, record, secrets=secrets)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -80,7 +108,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("question", help="질문 하나(따옴표로 묶는다)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"모델 이름 (기본 {DEFAULT_MODEL})")
-    parser.add_argument("--trace", action="store_true", help="실행한 SQL과 쓴 토큰을 함께 보인다")
+    parser.add_argument("--trace", action="store_true", help="실행한 SQL, 쓴 토큰과 비용을 함께 보인다")
     return parser
 
 
@@ -103,6 +131,10 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
             raise AgentSetupError(f"질문이 {len(question)}자입니다. {MAX_QUESTION_CHARS}자까지 받습니다.")
         if not settings.model_key:
             raise AgentSetupError("ANTHROPIC_API_KEY가 없습니다. .env에 적어 주세요.")
+        price_of(args.model)
+        spent = records.spent_usd(records.RUNS_DIR)
+        if refusal := records.budget_refusal("v0.2 전체", spent, records.TOTAL_LIMIT_USD):
+            raise EvaluateError(f"{refusal}.")
         with db.connect(settings.agent_db) as conn:
             db.check_db_locale(conn)
             check_agent_role(conn)
@@ -110,7 +142,9 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
                 log.warning("DB의 범위가 답 끝의 안내와 다릅니다. %s", mismatch)
             limits = SqlLimits()
             model = (model_factory or build_model)(settings.model_key, limits=limits, model=args.model)
-            run = Agent(model, SqlTool(conn, limits)).ask(question)
+            meter = Meter(model, args.model)
+            agent = Agent(meter, SqlTool(conn, limits))
+            run = ask_and_record(agent, meter, question, secrets=(settings.model_key, settings.service_key))
     except IngestError as exc:
         log.error("%s", exc)
         return 1
@@ -124,9 +158,15 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
     except GraphRecursionError as exc:
         log.error("그래프가 정한 단계 수를 넘었습니다. 호출 수를 세는 코드의 버그입니다: %s", exc)
         return 1
+    if meter.other_models:
+        log.warning(
+            "요청한 모델은 %s인데 %s이(가) 답했습니다. 비용은 요청한 모델의 가격으로 셌습니다.",
+            args.model,
+            ", ".join(meter.other_models),
+        )
     # 답과 오류 글에 모델 키가 섞여 나올 일은 없어야 하지만 한 번 더 가린다. DB 비밀번호는 여기서 가리지 않는다.
     # 짧은 비밀번호가 답의 숫자나 글자와 우연히 같으면 답이 ***로 바뀌어 보이기 때문이다.
-    print(redact(render_run(run, trace=args.trace), [settings.model_key]))
+    print(redact(render_run(run, trace=args.trace, cost_usd=meter.spent_usd), [settings.model_key]))
     return 0 if run.outcome is Outcome.ANSWER else 1
 
 

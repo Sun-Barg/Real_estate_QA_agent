@@ -25,6 +25,7 @@ from real_estate_qa_agent.model import (
     EFFORT,
     MAX_RETRIES,
     MAX_TOKENS,
+    TIMEOUT_S,
     build_model,
     system_message,
 )
@@ -57,7 +58,7 @@ def error_reply(status: int, kind: str) -> httpx2.Response:
 def test_decided_values() -> None:
     """결정 2의 값(모델은 2026-12-22에 바뀐 것). 바꾸면 실행 조건이 바뀌므로 여기에도 적어 둔다."""
     assert (DEFAULT_MODEL, EFFORT, MAX_TOKENS, MAX_RETRIES) == ("claude-opus-5-6", "medium", 8_192, 2)
-    assert API_BASE_URL == "https://api.anthropic.com"
+    assert (API_BASE_URL, TIMEOUT_S) == ("https://api.anthropic.com", 600.0)
 
 
 def test_request_body_carries_the_decided_settings_and_nothing_else() -> None:
@@ -86,6 +87,13 @@ def test_request_goes_to_the_messages_endpoint_with_the_key_in_one_header_only()
     assert carrying == ["authorization"]  # 설치본(anthropic 2.24.0)은 키를 이 머리에 싣는다
     assert FAKE_MODEL_KEY.encode() not in request.content
     assert "anthropic-beta" not in request.headers  # 베타 기능을 켜지 않는다
+
+
+def test_request_gives_up_after_the_time_limit() -> None:
+    """제한을 적지 않으면 설치본이 네 가지를 모두 None(끝없이 기다림)으로 보낸다. langchain-anthropic 1.9.2에서 봄."""
+    api = FakeClaudeApi([answer_reply()])
+    ask_once(api)
+    assert api.requests[0].extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), TIMEOUT_S)
 
 
 @pytest.mark.parametrize("name", ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL"])

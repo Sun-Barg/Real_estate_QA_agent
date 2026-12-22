@@ -661,13 +661,18 @@ def test_check_finds_what_changed(city: City) -> None:
     def problems(question: Question) -> str:
         return "\n".join(set_problems(city.tool, [question]))
 
-    assert "DB에서는" in problems(replace(count, rows=((count.rows[0][0] + 1,),)))
+    different = "정답 SQL의 결과가 파일의 정답과 다릅니다."
+    assert problems(replace(count, rows=((count.rows[0][0] + 1,),))) == f"A01: {different}"
     # 반올림하면 같은 값이라도 파일의 값과 다르면 알린다. 같은 데이터가 아니라는 뜻이다.
-    assert "DB에서는" in problems(replace(ratio, rows=((ratio.rows[0][0] + 1e-9,),)))
-    assert "DB에서는" in problems(replace(count, columns=(replace(count.columns[0], name="다른 이름"),)))
+    assert problems(replace(ratio, rows=((ratio.rows[0][0] + 1e-9,),))) == f"E02: {different}"
+    assert problems(replace(count, columns=(replace(count.columns[0], name="다른 이름"),))) == f"A01: {different}"
     same_answer = replace(count.traps[0], sql=count.sql)
-    assert "함정 SQL의 답이 정답과 같습니다" in problems(replace(count, traps=(same_answer,)))
+    assert problems(replace(count, traps=(same_answer,))) == "A01: 1번째 함정 SQL의 답이 정답과 같습니다."
     assert "해제된 거래를 넣었을 때" in problems(replace(count, same_with_cancelled=True))
+    # SQL의 오류 글에는 SQL이 들어 있다. 화면에 시험 문항이 드러나지 않게 번호만 알린다.
+    broken = "A01: SQL이 오류를 냈거나 결과가 도구의 행 수 제한을 넘었습니다."
+    assert problems(replace(count, sql="SELECT 없는_열 FROM region")) == broken
+    assert problems(replace(count, traps=(replace(count.traps[0], sql="SELECT 1/0"),))) == broken
 
 
 # 명령줄
@@ -740,7 +745,7 @@ def test_commands_from_build_to_review(
     capsys.readouterr()
     assert main(["check", "--dir", str(folder)]) == 1
     said = capsys.readouterr().err
-    assert all(f"{question_id}: 파일의 정답" in said for question_id in changed)
+    assert all(f"{question_id}: 정답 SQL의 결과가 파일의 정답과 다릅니다." in said for question_id in changed)
     assert "다른 점이 2개입니다" in said
 
 
