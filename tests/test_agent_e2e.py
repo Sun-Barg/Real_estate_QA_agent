@@ -146,6 +146,17 @@ def test_a_write_requested_by_the_model_changes_nothing(loaded: AgentDb) -> None
     assert loaded.owner.execute("SELECT count(*) FROM apt_trade").fetchone()[0] == 3
 
 
+def test_a_result_that_cannot_be_sent_goes_to_the_model_as_an_error(loaded: AgentDb) -> None:
+    """json 값의 짝이 없는 서로게이트를 그대로 실으면 SDK가 다음 요청의 본문을 만들다가 예외를 낸다."""
+    api = FakeClaudeApi(
+        [api_message([api_thinking(), api_tool_use("""SELECT '"\\ud800"'::json""")], "tool_use"), answer_reply()]
+    )
+    run = make_agent(loaded, api).ask(QUESTION)
+    assert run.outcome is Outcome.ANSWER
+    (block,) = api.bodies[1]["messages"][2]["content"]
+    assert block["is_error"] is True and "UnicodeEncodeError" in block["content"]
+
+
 @pytest.mark.parametrize(
     ("content", "reason", "details", "outcome"),
     [

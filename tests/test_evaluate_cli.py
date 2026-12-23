@@ -62,9 +62,9 @@ class Factory:
         return self.model
 
 
-def api_error(status: int) -> anthropic.APIStatusError:
+def api_error(status: int, message: str = "가짜 오류") -> anthropic.APIStatusError:
     request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-    return anthropic.APIStatusError("가짜 오류", response=httpx2.Response(status, request=request), body=None)
+    return anthropic.APIStatusError(message, response=httpx2.Response(status, request=request), body=None)
 
 
 @pytest.fixture
@@ -144,6 +144,20 @@ def test_same_command_picks_up_where_it_stopped(
     done = Factory()
     assert cli.main(RUN, model_factory=done) == 0
     assert done.calls == []  # 다 돌았으면 모델을 만들지도 않는다
+
+
+def test_run_that_stopped_at_the_first_question_can_be_graded(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, model_factory=Factory(Oracle({1: api_error(401, "가짜 오류\ud800")}))) == 1
+    capsys.readouterr()
+    assert cli.main(["grade", "dev-1"]) == 0
+    assert "시도로 센 기록이 없어 채점한 것이 없습니다." in capsys.readouterr().err
+    summary = (runs_dir / "dev-1" / "summary.md").read_text(encoding="utf-8")
+    assert "**채점한 실행이 없습니다. 기록 1줄은" in summary
+    # UTF-8로 쓸 수 없는 글자는 풀어 적는다. 그 글자 때문에 요약을 쓰지 못하고 끝나지 않는다.
+    assert "- 모델 키가 맞지 않습니다(401): APIStatusError: 가짜 오류\\ud800\n" in summary
+    assert (runs_dir / "dev-1" / "grades.jsonl").read_bytes() == b""
 
 
 def test_pilot_and_test_sets(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -342,6 +356,31 @@ def test_grading_uses_the_limits_of_the_run_and_checks_the_answers(
     said = refused(["grade", "dev-1"], capsys)
     assert "문항 파일과 DB가 다른 점이 1개입니다" in said and "D01: SQL이 오류를 냈거나 결과가" in said
     assert not (runs_dir / "dev-1" / "grades.jsonl").exists()
+
+
+def test_odd_answers_do_not_stop_the_grading(bench: Path, runs_dir: Path) -> None:
+    """답 하나 때문에 grade가 죽으면 그 실행의 다른 답도 채점하지 못한다. 세 답 모두 표는 정답 그대로다."""
+    changes = {  # 답을 내는 요청의 순번마다 바꿀 것
+        2: {"sql": "SELECT factorial(2000)"},
+        4: {"sql": "SELECT '\ud800'"},
+        6: {"columns": ["단지명\ud800", "평균"]},
+    }
+
+    class Odd(Oracle):
+        def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+            reply = super().invoke(messages)
+            if self.requests in changes:
+                (block,) = reply.content
+                block["text"] = json.dumps(json.loads(block["text"]) | changes[self.requests])
+            return reply
+
+    assert cli.main(RUN, model_factory=Factory(Odd())) == 0
+    assert cli.main(["grade", "dev-1"]) == 0
+    lines = (runs_dir / "dev-1" / "grades.jsonl").read_text(encoding="utf-8").splitlines()
+    grades = [json.loads(line) for line in lines]
+    assert [line["correct"] for line in grades] == [True] * 6
+    assert [line["grounding"] for line in grades] == ["mismatch", "mismatch", "rounded", "exact", None, None]
+    assert grades[1]["answer"]["sql"] == "SELECT '\ud800'" and grades[2]["answer"]["columns"][0] == "단지명\ud800"
 
 
 def test_grading_twice_gives_the_same_grades(bench: Path, runs_dir: Path) -> None:

@@ -7,7 +7,16 @@ from decimal import Decimal
 import anthropic
 import httpx2
 import pytest
-from fake_model import FAKE_MODEL_NAME, FakeClaudeApi, ScriptedModel, ai_answer, ai_sql, fake_usage
+from fake_model import (
+    FAKE_MODEL_NAME,
+    FakeClaudeApi,
+    ScriptedModel,
+    ai_answer,
+    ai_sql,
+    api_message,
+    api_text,
+    fake_usage,
+)
 from fakes import FAKE_MODEL_KEY
 from langchain_core.messages import HumanMessage
 
@@ -52,16 +61,38 @@ def test_model_without_a_price_is_refused_before_any_call() -> None:
         Meter(ScriptedModel([]), "claude-unknown-9")
 
 
+def meter_of(api: FakeClaudeApi) -> Meter:
+    """실제 ChatAnthropic을 감싼 계량기. 가짜인 것은 HTTP 전송 계층뿐이다."""
+    client = anthropic.DefaultHttpxClient(transport=api.transport())
+    return Meter(build_model(FAKE_MODEL_KEY, limits=SqlLimits(), http_client=client), DEFAULT_MODEL)
+
+
+def test_message_id_of_the_reply_is_kept() -> None:
+    """요청 하나하나를 가리키는 번호다. 기록은 다시 만들 수 없으므로 처음부터 남긴다."""
+    meter = meter_of(FakeClaudeApi([api_message([api_text("답")], "end_turn") | {"id": "msg_fake_77"}]))
+    meter.invoke(MESSAGES)
+    assert meter.calls[0].message_id == "msg_fake_77"
+
+
 def api_error(status: int, kind: str, message: str, details: dict | None = None) -> CallFailure:
-    """설치본의 SDK가 이 오류 응답을 읽었을 때 계량기에 남는 것. 가짜인 것은 HTTP 전송 계층뿐이다."""
+    """설치본의 SDK가 이 오류 응답을 읽었을 때 계량기에 남는 것."""
     error = {"type": kind, "message": message, **({"details": details} if details else {})}
-    reply = httpx2.Response(status, json={"type": "error", "error": error}, headers={"retry-after-ms": "1"})
-    client = anthropic.DefaultHttpxClient(transport=FakeClaudeApi([reply] * 3).transport())
-    meter = Meter(build_model(FAKE_MODEL_KEY, limits=SqlLimits(), http_client=client), DEFAULT_MODEL)
+    api = FakeClaudeApi(
+        [
+            httpx2.Response(
+                status,
+                json={"type": "error", "error": error},
+                headers={"retry-after-ms": "1", "request-id": f"req_fake_{number}"},
+            )
+            for number in (1, 2, 3)
+        ]
+    )
+    meter = meter_of(api)
     with pytest.raises(anthropic.APIError):
         meter.invoke(MESSAGES)
     (call,) = meter.calls  # SDK가 안에서 다시 보낸 것까지 한 요청이다
-    assert (call.cost_usd, call.usage, call.model) == (0, None, None)
+    assert (call.cost_usd, call.usage, call.model, call.message_id) == (0, None, None, None)
+    assert call.error.request_id == f"req_fake_{len(api.requests)}"  # 다시 보냈으면 마지막 응답의 번호다
     return call.error
 
 
@@ -96,6 +127,7 @@ def test_connection_failure_has_no_status() -> None:
         meter.invoke(MESSAGES)
     failure = meter.calls[0].error
     assert (failure.name, failure.status, failure.type, failure.code) == ("APIConnectionError", None, None, None)
+    assert failure.request_id is None
 
 
 def test_request_cut_off_by_the_user_is_kept_too() -> None:

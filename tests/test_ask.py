@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +122,11 @@ def test_build_model_is_used_when_no_factory_is_given(loaded_env: AgentDb, monke
     assert len(factory.calls) == 1
 
 
-def test_whole_command_with_the_real_client_and_a_fake_api(loaded_env: AgentDb, capsys) -> None:
+@pytest.mark.parametrize("sdk_level", [logging.NOTSET, logging.DEBUG])  # ANTHROPIC_LOG=debug면 SDK가 DEBUG로 맞춘다
+def test_whole_command_with_the_real_client_and_a_fake_api(
+    loaded_env: AgentDb, runs_dir: Path, capsys, sdk_level: int
+) -> None:
+    logging.getLogger("anthropic").setLevel(sdk_level)
     api = FakeClaudeApi(
         [
             api_message([api_thinking("sig-1"), api_tool_use(COUNT_SQL)], "tool_use"),
@@ -140,10 +145,13 @@ def test_whole_command_with_the_real_client_and_a_fake_api(loaded_env: AgentDb, 
     printed = capsys.readouterr()
     assert printed.out.startswith(f"[답함] {ANSWER_TEXT}\n")
     assert "HTTP Request" not in printed.err  # SDK가 쓰는 HTTP 라이브러리의 요청 로그는 화면에 찍지 않는다
+    assert QUESTION not in printed.err  # SDK의 요청 본문 로그도 찍지 않는다
     assert [str(request.url) for request in api.requests] == ["https://api.anthropic.com/v1/messages"] * 2
     assert api.bodies[0]["model"] == DEFAULT_MODEL
     assert api.bodies[0]["messages"] == [{"role": "user", "content": QUESTION}]
     assert '"rows": [[2]]' in api.bodies[1]["messages"][2]["content"][0]["content"]
+    (record,) = read_records(runs_dir / "ask" / "records.jsonl")
+    assert [call["message_id"] for call in record["calls"]] == ["msg_fake_01"] * 2
 
 
 def test_question_is_trimmed_and_may_be_as_long_as_the_cap(loaded_env: AgentDb) -> None:

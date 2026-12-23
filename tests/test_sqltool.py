@@ -7,20 +7,23 @@ DB가 실제로 거절하는지를 보는 시험이라 임시 스키마와 임�
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import psycopg
 import pytest
 from conftest import AgentDb
 from fakes import items_for, unit_with
 
-from real_estate_qa_agent import db
+from real_estate_qa_agent import db, sqltool
 from real_estate_qa_agent.cache import UnitKey
-from real_estate_qa_agent.sqltool import TOOL_NAME, SqlLimits, SqlResult, SqlTool, _to_cell, tool_spec
+from real_estate_qa_agent.sqltool import TOOL_NAME, SqlLimits, SqlResult, SqlTool, _error_text, _to_cell, tool_spec
 
 UNIT = UnitKey("11110", "202407")
+CLIPPED = "…(잘림)"
 
 
 @pytest.fixture
@@ -82,6 +85,73 @@ def test_oversized_result_is_refused_as_a_whole(loaded: AgentDb) -> None:
     result = tool.run("SELECT repeat('x', 150) AS a, repeat('y', 150) AS b")
     assert not result.ok and result.rows == ()
     assert "상한 200자" in result.error
+
+
+def test_huge_numbers_are_clipped_like_long_text(tool: SqlTool) -> None:
+    result = tool.run("SELECT factorial(2000) AS whole, 1e400::numeric + 0.5 AS real")
+    digits = format(Decimal(math.factorial(2000)), "f")
+    assert result.rows == ((digits[:200] + CLIPPED, "1" + "0" * 199 + CLIPPED),)
+    assert result.clipped_cells == 2 and "200자" in result.notes[0]
+    assert json.loads(result.to_model_text())["rows"] == [list(result.rows[0])]
+
+
+def test_long_error_text_is_clipped(tool: SqlTool) -> None:
+    """PostgreSQL은 틀린 값을 오류 글에 그대로 싣는다. 자르지 않으면 이 쿼리의 오류 글은 30만 자가 넘는다."""
+    result = tool.run("SELECT repeat('x', 300000)::int")
+    assert result.sqlstate == "22P02"
+    assert result.error.startswith('invalid input syntax for type integer: "xxx')
+    assert result.error.endswith(CLIPPED) and len(result.error) == 500 + len(CLIPPED)
+
+    detail_is_long = tool.run("""SELECT ('{"a": ' || repeat('x', 300000) || '}')::json""")
+    primary, detail = detail_is_long.error.split(" DETAIL: ")
+    assert primary == "invalid input syntax for type json"
+    assert detail.startswith('Token "xxx') and len(detail) == 500 + len(CLIPPED)
+
+
+def test_each_piece_of_an_error_is_clipped_by_itself() -> None:
+    """긴 설명 하나가 뒤에 오는 DETAIL과 HINT를 밀어내지 않는다."""
+
+    class Raised(psycopg.Error):
+        diag = SimpleNamespace(message_primary="가" * 11, message_detail="나" * 10, message_hint="다" * 11)
+
+    assert _error_text(Raised(), 10) == f"{'가' * 10}{CLIPPED} DETAIL: {'나' * 10} HINT: {'다' * 10}{CLIPPED}"
+
+
+def test_ordinary_error_keeps_its_whole_hint(tool: SqlTool) -> None:
+    median = "percentile_cont(0.5) WITHIN GROUP (ORDER BY deal_amount_manwon)"
+    result = tool.run(f"SELECT round({median}, 1) FROM apt_trade")
+    assert result.sqlstate == "42883"
+    assert " HINT: " in result.error and result.error.endswith("You might need to add explicit type casts.")
+
+
+@pytest.mark.parametrize(
+    ("query", "name"),
+    [
+        ("SELECT '\ud800'", "UnicodeEncodeError"),  # 쿼리의 글자를 DB로 보낼 수 없다
+        ("""SELECT '"\\ud800"'::json""", "UnicodeEncodeError"),  # 결과의 글자를 다음 요청에 실을 수 없다
+        ("SELECT repeat('1', 5000)::json", "ValueError"),  # 4,300자리를 넘는 정수
+        ("SELECT (repeat('[', 12000) || repeat(']', 12000))::json", "RecursionError"),  # 깊게 겹친 배열
+    ],
+)
+def test_values_python_cannot_carry_come_back_as_errors(tool: SqlTool, loaded: AgentDb, query: str, name: str) -> None:
+    """모델이 쓴 SQL에서 나온 것이므로 DB 오류처럼 돌려준다. 예외로 올리면 실행과 채점이 통째로 멈춘다."""
+    result = tool.run(query)
+    assert result.rows == () and result.sqlstate is None and f"({name})" in result.error
+    result.to_model_text().encode("utf-8")
+    assert loaded.agent.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+    assert tool.run("SELECT 1 AS one").rows == ((1,),)
+
+
+def test_bug_in_the_tool_is_not_reported_as_a_query_error(
+    tool: SqlTool, loaded: AgentDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(value: object, max_chars: int) -> object:
+        raise TypeError("코드의 버그")
+
+    monkeypatch.setattr(sqltool, "_to_cell", broken)
+    with pytest.raises(TypeError, match="코드의 버그"):
+        tool.run("SELECT 1")
+    assert loaded.agent.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
 
 
 @pytest.mark.parametrize(
@@ -152,6 +222,11 @@ def test_slow_query_is_cancelled(loaded: AgentDb) -> None:
     assert tool.run("SELECT 1 AS one").ok
 
 
+@pytest.mark.parametrize("more", ["", ", 1 / (random() * 0)::int", ", repeat('1', 5000)::json"])
+def test_elapsed_time_is_measured_however_the_call_ends(tool: SqlTool, more: str) -> None:
+    assert tool.run(f"SELECT pg_sleep(0.1){more}").elapsed_s > 0.05
+
+
 def test_query_cannot_lift_its_own_timeout(loaded: AgentDb) -> None:
     tool = SqlTool(loaded.agent, SqlLimits(statement_timeout_ms=200))
     result = tool.run("SELECT set_config('statement_timeout', '0', false), pg_sleep(5)")
@@ -174,9 +249,13 @@ def test_every_call_ends_outside_a_transaction(tool: SqlTool, loaded: AgentDb) -
         assert loaded.agent.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
 
 
-def test_session_advisory_lock_is_released_after_the_call(tool: SqlTool, loaded: AgentDb) -> None:
+@pytest.mark.parametrize(
+    ("more", "ok"), [("", True), (", 1 / (random() * 0)::int", False), (", repeat('1', 5000)::json", False)]
+)
+def test_session_advisory_lock_is_released_after_the_call(tool: SqlTool, loaded: AgentDb, more: str, ok: bool) -> None:
+    """잠금을 잡은 쿼리가 DB 오류나 파이썬이 옮기지 못하는 값으로 끝나도 푼다."""
     lock_id = uuid.uuid4().int % 2**31
-    assert tool.run(f"SELECT pg_advisory_lock({lock_id})").ok
+    assert tool.run(f"SELECT pg_advisory_lock({lock_id}){more}").ok is ok
     # 풀리지 않았다면 다른 연결(적재 계정)이 같은 번호를 잡지 못한다.
     assert loaded.owner.execute("SELECT pg_try_advisory_lock(%s)", (lock_id,)).fetchone()[0] is True
     loaded.owner.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
@@ -213,6 +292,8 @@ def test_tool_needs_an_autocommit_connection(loaded: AgentDb) -> None:
         (Decimal("84.9800"), 84.98),
         (Decimal("12000"), 12000),
         (Decimal("NaN"), "NaN"),
+        (Decimal("1." + "0" * 300), 1),  # 소수 자리만 길고 값은 정수다
+        (Decimal("9" * 200), int("9" * 200)),  # 칸의 상한과 같은 자릿수
         (date(2024, 7, 15), "2024-07-15"),
         (["a", 1], '["a", 1]'),
         ("글자", "글자"),
@@ -222,6 +303,25 @@ def test_cell_conversion(value: object, expected: object) -> None:
     cell, clipped = _to_cell(value, 200)
     assert cell == expected and type(cell) is type(expected)
     assert clipped is False
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (Decimal("9" * 201), "9" * 201),
+        (Decimal("-" + "9" * 200), "-" + "9" * 200),  # 부호까지 201자다
+        (int("9" * 201), "9" * 201),  # json에서 온 정수
+        (Decimal("1E+131071"), "1" + "0" * 131_071),  # numeric의 가장 큰 자릿수
+        (Decimal("1" + "0" * 400 + ".5"), "1" + "0" * 400 + ".5"),  # 실수로 옮기면 무한대다
+    ],
+)
+def test_number_longer_than_a_cell_becomes_clipped_text(value: int | Decimal, text: str) -> None:
+    assert _to_cell(value, 200) == (text[:200] + CLIPPED, True)
+
+
+def test_number_too_big_for_a_float_is_written_in_full_when_it_fits() -> None:
+    assert _to_cell(Decimal("1" + "0" * 400 + ".5"), 1_000) == ("1" + "0" * 400 + ".5", False)
+    assert _to_cell(Decimal("9" * 400), 1_000) == (int("9" * 400), False)
 
 
 def test_model_text_is_json_with_types() -> None:

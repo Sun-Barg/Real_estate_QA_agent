@@ -24,7 +24,8 @@
 '알려진 한계'에 적었다.
 
 DB 오류(문법, 권한, 시간 초과)는 예외로 올리지 않고 SqlResult.error에 담아 돌려준다. 모델이 오류 글을 보고
-쿼리를 고칠 수 있게 하려는 것이다. 연결이 끊긴 것은 쿼리의 오류가 아니므로 그대로 올린다.
+쿼리를 고칠 수 있게 하려는 것이다. 쿼리의 글자나 결과의 값을 파이썬이 옮기지 못한 것도 모델이 쓴 SQL에서 나온
+것이므로 같은 모양으로 돌려준다. 연결이 끊긴 것과 그 밖의 예외(코드의 버그)는 그대로 올린다.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from datetime import time as clock_time
 from decimal import Decimal
@@ -58,6 +59,10 @@ class SqlLimits:
     v0.1 데이터에서 가장 긴 글자 값은 32자(단지명)이고, SELECT * FROM apt_trade의 50행은 어느 행이 오든 결과 글로
     12,111 ~ 15,062자다(행 하나가 225 ~ 296자. 376,512행을 모두 세었다, 2026-12-22). 그래서 두 상한은 보통의
     결과를 자르지 않는다.
+
+    오류 글에도 상한을 둔다. PostgreSQL은 틀린 값을 오류 글에 그대로 싣는다(SELECT repeat('x', 300000)::int의 오류
+    글은 300,077자였다). 모델이 쓸 만한 틀린 쿼리 36가지를 돌려 보니 설명, DETAIL, HINT 가운데 가장 긴 것이
+    103자였다(2026-12-23). 상한은 그 다섯 배쯤이고 셋에 따로 건다.
     """
 
     statement_timeout_ms: int = 5_000
@@ -65,6 +70,7 @@ class SqlLimits:
     max_calls: int = 6
     max_cell_chars: int = 200
     max_result_chars: int = 20_000
+    max_error_chars: int = 500
 
 
 @dataclass(frozen=True)
@@ -127,28 +133,44 @@ def tool_spec(limits: SqlLimits) -> dict[str, Any]:
     }
 
 
+def _clip(text: str, max_chars: int) -> tuple[str, bool]:
+    """max_chars자를 넘는 글을 자르고 잘랐다는 표시를 붙인다. 둘째 값은 잘랐는지다."""
+    if len(text) <= max_chars:
+        return text, False
+    return text[:max_chars] + _CLIP_MARK, True
+
+
+def _number_cell(value: Decimal, max_chars: int) -> tuple[Cell, bool]:
+    """정수면 정수로, 아니면 실수로 옮긴다. NaN과 무한대는 JSON 숫자가 아니라서 글자로 둔다.
+
+    칸의 상한보다 긴 정수와 실수로 옮기면 무한대가 되는 수도 글자로 바꿔 자른다. 파이썬은 4,300자리를 넘는 정수를
+    글로 적지 못한다(ValueError).
+    """
+    if not value.is_finite():
+        return str(value), False
+    whole = value.to_integral_value()
+    if value == whole:
+        digits = format(whole, "f")
+        return (int(whole), False) if len(digits) <= max_chars else _clip(digits, max_chars)
+    number = float(value)
+    return (number, False) if math.isfinite(number) else _clip(format(value, "f"), max_chars)
+
+
 def _to_cell(value: object, max_chars: int) -> tuple[Cell, bool]:
     """DB에서 온 값을 JSON에 담을 값으로 바꾼다. 둘째 값은 길어서 잘랐는지다."""
-    if value is None or isinstance(value, (bool, int)):
+    if value is None or isinstance(value, bool):
         return value, False
     if isinstance(value, float):
         return (value, False) if math.isfinite(value) else (str(value), False)
-    if isinstance(value, Decimal):
-        # numeric. 정수면 정수로, 아니면 실수로 옮긴다. NaN과 무한대는 JSON 숫자가 아니라서 글자로 둔다.
-        if not value.is_finite():
-            return str(value), False
-        if value == value.to_integral_value():
-            return int(value), False
-        return float(value), False
+    if isinstance(value, (int, Decimal)):  # Decimal은 numeric이다
+        return _number_cell(Decimal(value), max_chars)
     if isinstance(value, (date, clock_time)):  # datetime은 date의 하위 형이다
         return value.isoformat(), False
     if isinstance(value, (dict, list, tuple)):  # json, 배열
         text = json.dumps(value, ensure_ascii=False, default=str)
     else:
         text = str(value)
-    if len(text) > max_chars:
-        return text[:max_chars] + _CLIP_MARK, True
-    return text, False
+    return _clip(text, max_chars)
 
 
 class SqlTool:
@@ -162,22 +184,20 @@ class SqlTool:
         self.limits = limits or SqlLimits()
 
     def run(self, query: str) -> SqlResult:
-        """쿼리 하나를 제한 아래에서 실행한다. DB가 거절하거나 취소한 것은 error가 담긴 결과로 돌려준다."""
+        """쿼리 하나를 제한 아래에서 실행한다. 쿼리 때문에 난 오류는 error가 담긴 결과로 돌려준다."""
         started = time.perf_counter()
         try:
             columns, fetched = self._fetch(query)
+            result = self._shape(query, columns, fetched)
         except psycopg.Error as exc:
             if self._conn.closed:
                 raise
-            return SqlResult(
-                query=query,
-                error=_error_text(exc),
-                sqlstate=exc.sqlstate,
-                elapsed_s=time.perf_counter() - started,
-            )
+            result = SqlResult(query=query, error=_error_text(exc, self.limits.max_error_chars), sqlstate=exc.sqlstate)
+        except (ValueError, RecursionError) as exc:
+            result = SqlResult(query=query, error=_value_error_text(exc))
         finally:
             self._release_session_locks()
-        return self._shape(query, columns, fetched, time.perf_counter() - started)
+        return replace(result, elapsed_s=time.perf_counter() - started)
 
     def _fetch(self, query: str) -> tuple[tuple[str, ...], list[tuple[Any, ...]]]:
         """읽기 전용 트랜잭션, 시간 제한, 서버 쪽 커서로 열 이름과 앞의 max_rows + 1행을 가져온다."""
@@ -200,9 +220,7 @@ class SqlTool:
         if not self._conn.closed:
             self._conn.execute("SELECT pg_catalog.pg_advisory_unlock_all()")
 
-    def _shape(
-        self, query: str, columns: tuple[str, ...], fetched: list[tuple[Any, ...]], elapsed_s: float
-    ) -> SqlResult:
+    def _shape(self, query: str, columns: tuple[str, ...], fetched: list[tuple[Any, ...]]) -> SqlResult:
         """가져온 행을 모델에게 줄 모양으로 만든다. 행 수, 칸 길이, 결과 글 길이의 상한을 여기서 건다."""
         limits = self.limits
         truncated = len(fetched) > limits.max_rows
@@ -230,27 +248,48 @@ class SqlTool:
             truncated=truncated,
             clipped_cells=clipped,
             notes=tuple(notes),
-            elapsed_s=elapsed_s,
         )
-        size = len(result.to_model_text())
-        if size > limits.max_result_chars:
+        text = result.to_model_text()
+        # json 값에는 짝이 없는 서로게이트가 들 수 있다. 다음 요청에 실어 보낼 수 없으므로 여기서 오류로 돌린다.
+        text.encode("utf-8")
+        if len(text) > limits.max_result_chars:
             return SqlResult(
                 query=query,
                 error=(
-                    f"결과 글이 {size}자로 상한 {limits.max_result_chars}자를 넘어 돌려주지 않았다"
+                    f"결과 글이 {len(text)}자로 상한 {limits.max_result_chars}자를 넘어 돌려주지 않았다"
                     f"(열 {len(columns)}개, 행 {len(rows)}개). 필요한 열만 고르거나 집계해서 다시 실행한다."
                 ),
-                elapsed_s=elapsed_s,
             )
         return result
 
 
-def _error_text(exc: psycopg.Error) -> str:
-    """모델에게 보일 오류 글. PostgreSQL이 준 설명과 힌트만 쓰고 연결 정보는 넣지 않는다."""
+def _error_text(exc: psycopg.Error, max_chars: int) -> str:
+    """모델에게 보일 오류 글. PostgreSQL이 준 설명과 힌트만 쓰고 연결 정보는 넣지 않는다.
+
+    설명, DETAIL, HINT를 따로 자른다. 이어 붙인 뒤에 자르면 긴 설명 하나가 고칠 방법(HINT)까지 밀어낸다.
+    """
     diag = exc.diag
-    parts = [diag.message_primary or str(exc).strip() or type(exc).__name__]
+    parts = [_clip(diag.message_primary or str(exc).strip() or type(exc).__name__, max_chars)[0]]
     if diag.message_detail:
-        parts.append(f"DETAIL: {diag.message_detail}")
+        parts.append(f"DETAIL: {_clip(diag.message_detail, max_chars)[0]}")
     if diag.message_hint:
-        parts.append(f"HINT: {diag.message_hint}")
+        parts.append(f"HINT: {_clip(diag.message_hint, max_chars)[0]}")
     return " ".join(parts)
+
+
+def _value_error_text(exc: ValueError | RecursionError) -> str:
+    """파이썬이 쿼리나 결과를 옮기지 못했을 때 모델에게 보일 글.
+
+    예외의 글은 파이썬의 설정과 코덱에 대한 것이라 모델이 쿼리를 고치는 데 쓸모가 없다. 이름만 적어 기록에서
+    알아볼 수 있게 한다.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, UnicodeError):
+        return (
+            f"쿼리나 결과에 UTF-8로 적을 수 없는 글자(짝이 없는 서로게이트)가 있어 돌려줄 결과가 없다({name}). "
+            "그 글자를 빼고 다시 실행한다."
+        )
+    return (
+        f"결과의 값을 읽지 못했다({name}). 자릿수가 아주 많은 수나 깊게 겹친 JSON일 수 있다. "
+        "그 값을 text로 바꾸거나 빼고 다시 실행한다."
+    )

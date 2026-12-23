@@ -27,14 +27,16 @@ from .graph import AgentRun
 from .logs import redact
 from .meter import ModelCall
 
-RUNS_DIR = Path("data/runs/v0.2")
+# 저장소 맨 위에 묶는다(uv는 이 패키지를 편집 가능한 설치로 두므로 이 파일은 저장소의 src/ 아래에 있다). 상대 경로로
+# 두면 명령을 돌린 폴더마다 기록이 따로 생기고, 다른 폴더에서 쓴 돈이 상한에서 빠진다.
+RUNS_DIR = Path(__file__).resolve().parents[2] / "data/runs/v0.2"
 RECORDS_FILE = "records.jsonl"
 ASK_RUN = "ask"  # ask의 기록이 들어가는 폴더 이름. 평가 실행은 이 이름을 쓸 수 없다
 
 # v0.2 전체에 쓰기로 한 돈(결정 10). 시범, dev, 시험, 둘째 모델, ask를 모두 더해 견준다.
 TOTAL_LIMIT_USD = Decimal(30)
-# 상한까지 이만큼 남지 않았으면 질문을 새로 시작하지 않는다. 출발값이고, 시범 실행에서 잰 값으로 다시 정한다.
-# 시작한 질문은 끝까지 돌리므로 질문 하나가 이보다 비싸면 상한을 조금 넘을 수 있다. 그때는 Console의 월 한도가 막는다.
+# 상한까지 이만큼 남지 않았으면 질문을 새로 시작하지 않는다. 시작한 질문은 끝까지 돌리므로 질문 하나가 이보다 비싸면
+# 상한을 조금 넘을 수 있다. 그때는 Console의 월 한도가 막는다.
 RESERVE_USD = Decimal(1)
 
 
@@ -85,9 +87,21 @@ def make_record(
     }
 
 
+def _masked(value: Any, secrets: Sequence[str | None]) -> Any:
+    """기록에 든 글자 값을 모두 가린 사본. 모양이 틀린 도구 호출에서는 모델이 키의 이름도 정하므로 키도 가린다."""
+    if isinstance(value, str):
+        return redact(value, secrets)
+    if isinstance(value, Mapping):
+        return {_masked(key, secrets): _masked(item, secrets) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_masked(item, secrets) for item in value]
+    return value
+
+
 def append_record(path: Path, record: Mapping[str, Any], *, secrets: Iterable[str | None] = ()) -> None:
     """기록 한 줄을 덧붙이고 디스크에 내린다. secrets의 값이 섞여 들어갔으면 가린다."""
-    line = redact(json.dumps(record, ensure_ascii=False, allow_nan=False), secrets)
+    # 가린 뒤에 JSON으로 바꾼다. JSON으로 바꾼 줄을 가리면 이스케이프까지 지워져 읽지 못하는 줄이 될 수 있다.
+    line = json.dumps(_masked(record, tuple(secrets)), ensure_ascii=False, allow_nan=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     # 모델이 짝이 없는 서로게이트(\ud83d 같은 것)를 내면 UTF-8로 쓸 수 없다. backslashreplace가 바꿔 쓰는 모양이
     # JSON의 이스케이프와 같아서 다시 읽으면 원래 글자가 된다.
@@ -110,7 +124,7 @@ def read_records(path: Path) -> list[dict[str, Any]]:
         except ValueError:
             raise EvaluateError(
                 f"{path.as_posix()}의 {number}번째 줄을 읽지 못했습니다. 쓰는 도중에 끊긴 줄일 수 있습니다. "
-                "그 줄에 쓴 돈을 셀 수 없어 멈춥니다."
+                "그 줄에 쓴 돈을 셀 수 없어 멈춥니다. 이 줄을 어떻게 다룰지는 CLAUDE.md에 있습니다."
             ) from None
     return records
 

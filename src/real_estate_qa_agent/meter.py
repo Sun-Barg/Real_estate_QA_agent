@@ -28,6 +28,7 @@ class CallFailure:
     type: str | None  # 응답 본문의 error.type
     code: str | None  # 응답 본문의 error.details.error_code
     message: str
+    request_id: str | None = None  # 오류 응답의 request-id. 다시 보냈으면 마지막 응답의 것이고, 응답이 없으면 없다
 
     @classmethod
     def of(cls, exc: BaseException) -> CallFailure:
@@ -37,6 +38,7 @@ class CallFailure:
             type=getattr(exc, "type", None),
             code=getattr(exc, "error_code", None),
             message=getattr(exc, "api_message", None) or str(exc),
+            request_id=getattr(exc, "request_id", None),
         )
 
 
@@ -50,6 +52,7 @@ class ModelCall:
     stop_reason: str | None = None
     usage: Mapping[str, Any] | None = None  # API가 준 그대로
     error: CallFailure | None = None
+    message_id: str | None = None  # 메시지 번호(msg_로 시작). 응답의 request-id는 langchain-anthropic이 넘겨주지 않는다
 
 
 class Meter:
@@ -87,6 +90,7 @@ class Meter:
                 model=told.get("model"),
                 stop_reason=told.get("stop_reason"),
                 usage=told["usage"],
+                message_id=told.get("id"),
             )
         )
         return reply

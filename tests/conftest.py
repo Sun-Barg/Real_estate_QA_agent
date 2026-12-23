@@ -94,7 +94,7 @@ def runs_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def _restore_logging() -> Iterator[None]:
     """명령줄(main)을 부르는 시험이 바꾼 로그 설정을 되돌린다. main은 루트 로거의 처리기를 갈아 끼운다."""
     root = logging.getLogger()
-    names = ("httpx", "httpcore", "httpx2", "httpcore2")
+    names = ("httpx", "httpcore", "httpx2", "httpcore2", "anthropic")
     saved = (root.handlers[:], root.level, [logging.getLogger(name).level for name in names])
     yield
     root.handlers[:], root.level = saved[0], saved[1]

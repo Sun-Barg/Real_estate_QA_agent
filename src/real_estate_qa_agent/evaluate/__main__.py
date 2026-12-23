@@ -163,9 +163,13 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
         args.out.mkdir(parents=True, exist_ok=True)
         targets.append((args.out / f"{args.name}_{GRADES_FILE}", args.out / f"{args.name}_{SUMMARY_FILE}"))
     for grades_path, summary_path in targets:
-        grades_path.write_text(grades, encoding="utf-8", newline="\n")
-        summary_path.write_text(summary, encoding="utf-8", newline="\n")
+        # UTF-8로 쓸 수 없는 글자가 답에 있어도 멈추지 않게 기록과 같은 방식으로 쓴다(records.append_record).
+        grades_path.write_text(grades, encoding="utf-8", errors="backslashreplace", newline="\n")
+        summary_path.write_text(summary, encoding="utf-8", errors="backslashreplace", newline="\n")
         log.info("채점 결과를 썼습니다: %s, %s", summary_path.as_posix(), grades_path.as_posix())
+    if not graded:
+        log.info("시도로 센 기록이 없어 채점한 것이 없습니다. 요약에는 실행을 멈춘 까닭과 쓴 돈만 적었습니다.")
+        return 0
     counted = [item for item in graded if item.counted]
     log.info("%d번을 채점해 %d번 맞았습니다.", len(counted), sum(item.grade.correct for item in counted))
     return 0

@@ -254,6 +254,8 @@ def test_questions_that_failed_once_are_still_to_be_run() -> None:
 def test_conditions_are_written_at_the_top() -> None:
     question = make_question("A01")
     records = [
+        # 시도로 세지 않은 기록이다. 아래 표의 숫자가 나온 기록이 아니므로 때와 커밋을 적지 않는다.
+        record_of(question, minute=1, halt={"why": "가짜", "voids": 1}) | {"commit": "e" * 40},
         record_of(question, minute=5),
         record_of(question, 2, minute=9) | {"commit": "d" * 40, "uncommitted": True},
     ]
@@ -283,6 +285,28 @@ def test_spending_that_did_not_become_a_grade_is_still_shown() -> None:
     assert "이 실행에 쓴 돈은 모두 0.5600달러입니다" in text
     assert "실행 전체를 멈춘 일이 1번 있었습니다." in text and "- 모델 키가 맞지 않습니다(401)" in text
     assert "첫 요청에서 이미 캐시를 읽은 실행은 2개 가운데 1개입니다" in text
+
+
+def test_run_that_stopped_before_any_try_tells_why() -> None:
+    """키나 결제의 오류, 다른 모델의 응답이면 첫 문항에서 멈추고 그 기록은 시도로 세지 않는다."""
+    a, b = make_question("A01"), make_question("A02")
+    whys = ("모델 키가 맞지 않습니다(401): 가짜", "크레딧 잔액이 모자랍니다: 가짜")
+    records = [
+        record_of(a, cost=cost, minute=minute, halt={"why": why, "voids": 1})
+        for why, cost, minute in zip(whys, (0.02, 0.0), (9, 5), strict=True)
+    ]
+    records[1]["commit"] = "d" * 40
+    text = summary_of([a, b], records)
+    for line in (
+        "- 문항을 시작한 때: 처음 2026-12-22 20:05, 마지막 2026-12-22 20:09",
+        f"- 커밋: {'c' * 40}, {'d' * 40}",
+        "**채점한 실행이 없습니다. 기록 2줄은 모두 실행을 멈춘 일에 걸려 시도로 세지 않습니다.**",
+        "실행 전체를 멈춘 일이 2번 있었습니다.",
+        *(f"- {why}" for why in whys),
+    ):
+        assert line in text.splitlines()
+    assert "이 실행에 쓴 돈은 모두 0.0200달러입니다" in text
+    assert "## " not in text  # 빈 표는 만들지 않는다
 
 
 def test_estimate_is_the_mean_times_the_number_of_runs() -> None:

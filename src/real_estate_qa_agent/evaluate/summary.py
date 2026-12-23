@@ -245,18 +245,15 @@ def _estimate(graded: Sequence[Graded], spent_total: Decimal, total_limit: Decim
     ]
 
 
-def _heading(name: str, same: Mapping[str, Any], graded: Sequence[Graded], left: int, now: datetime) -> list[str]:
-    """이 숫자가 나온 조건. same은 조건 파일에서 이어 할 때 견주는 부분이다."""
+def _heading(name: str, same: Mapping[str, Any], shown: Sequence[Record], state: str, now: datetime) -> list[str]:
+    """이 숫자가 나온 조건. same은 조건 파일에서 이어 할 때 견주는 부분이고, shown은 때와 커밋을 적을 기록이다."""
     limits, ids = same["sql_limits"], same["question_ids"]
-    started = sorted(datetime.fromisoformat(item.record["started_at"]) for item in graded)
+    started = sorted(datetime.fromisoformat(record["started_at"]) for record in shown)
     commits = dict.fromkeys(
-        (item.record["commit"] or "모름") + ("(커밋하지 않은 변경 있음)" if item.record["uncommitted"] else "")
-        for item in graded
+        (record["commit"] or "모름") + ("(커밋하지 않은 변경 있음)" if record["uncommitted"] else "")
+        for record in shown
     )
     packages = ", ".join(f"{package} {number}" for package, number in same["packages"].items())
-    state = "모두 끝난 실행입니다."
-    if left:
-        state = f"**아직 {left}번이 남은 실행입니다. 아래 숫자는 지금까지 돌린 것만 센 것입니다.**"
     return [
         f"# 평가 결과: {name}",
         "",
@@ -277,6 +274,19 @@ def _heading(name: str, same: Mapping[str, Any], graded: Sequence[Graded], left:
     ]
 
 
+def _spent_and_halts(records: Sequence[Record]) -> list[str]:
+    """이 실행에 쓴 돈과 실행 전체를 멈춘 까닭. 시도로 세지 않은 기록까지 센다."""
+    spent = sum((Decimal(str(record["cost_usd"])) for record in records), Decimal(0))
+    halts = [record["halt"]["why"] for record in records if record["halt"]]
+    lines = [
+        f"이 실행에 쓴 돈은 모두 {spent:.4f}달러입니다"
+        "(시도로 세지 않은 것까지). 응답의 토큰 수에 가격표를 곱한 값이고 청구서가 아닙니다.",
+    ]
+    if halts:
+        lines += ["", f"실행 전체를 멈춘 일이 {len(halts)}번 있었습니다.", "", *(f"- {why}" for why in halts)]
+    return lines
+
+
 def build_summary(
     name: str,
     conditions: Mapping[str, Any],
@@ -294,9 +304,15 @@ def build_summary(
     first_five, sixth = _split(graded)
     failures = Counter(item.grade.failure for item in graded if item.grade.failure)
     grounded = Counter(item.grade.grounding for item in graded if item.grade.grounding)
-    halts = [record["halt"]["why"] for record in records if record["halt"]]
 
-    lines = _heading(name, conditions["same"], graded, left, now)
+    if not graded:  # 키나 결제의 오류, 다른 모델의 응답으로 첫 문항에서 멈춘 실행
+        state = f"**채점한 실행이 없습니다. 기록 {len(records)}줄은 모두 실행을 멈춘 일에 걸려 시도로 세지 않습니다.**"
+        lines = [*_heading(name, conditions["same"], records, state, now), "", *_spent_and_halts(records)]
+        return "\n".join(lines) + "\n"
+    state = "모두 끝난 실행입니다."
+    if left:
+        state = f"**아직 {left}번이 남은 실행입니다. 아래 숫자는 지금까지 돌린 것만 센 것입니다.**"
+    lines = _heading(name, conditions["same"], [item.record for item in graded], state, now)
     lines += ["", "## 정답률", ""]
     lines += markdown_table(["범주", "맞음", "채점한 실행", "정답률", "오류로 뺀 실행"], _score_rows(graded))
     lines += [
@@ -334,14 +350,7 @@ def build_summary(
     lines += markdown_table(
         ["문항", *(f"{n}회차" for n in range(1, repeats + 1)), "비용(달러)"], _question_rows(graded, repeats)
     )
-    lines += ["", "## 비용과 시간", "", *_spending(graded)]
-    lines += [
-        "",
-        f"이 실행에 쓴 돈은 모두 {sum((Decimal(str(r['cost_usd'])) for r in records), Decimal(0)):.4f}달러입니다"
-        "(시도로 세지 않은 것까지). 응답의 토큰 수에 가격표를 곱한 값이고 청구서가 아닙니다.",
-    ]
-    if halts:
-        lines += ["", f"실행 전체를 멈춘 일이 {len(halts)}번 있었습니다.", "", *(f"- {why}" for why in halts)]
+    lines += ["", "## 비용과 시간", "", *_spending(graded), "", *_spent_and_halts(records)]
     if set_name != "test":
         lines += _estimate(graded, spent_total, total_limit)
     return "\n".join(lines) + "\n"

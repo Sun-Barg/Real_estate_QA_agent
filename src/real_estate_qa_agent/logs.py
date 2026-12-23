@@ -7,10 +7,14 @@
 
 모델 API 키와 DB 비밀번호는 URL에 실리지 않지만, 오류 메시지에 섞여 나오는 일을 막으려고 같은 가리개에
 함께 넘긴다(ask.py, role.py).
+
+anthropic 로거도 WARNING으로 올린다. 환경 변수 ANTHROPIC_LOG=debug가 있으면 SDK가 요청 본문을 DEBUG로 찍어
+평가 문항의 글과 도구 결과가 화면에 나오기 때문이다.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Iterable
@@ -22,11 +26,12 @@ _SERVICE_KEY_PARAM = re.compile(r"(serviceKey=)[^&\s'\"<>]+", re.IGNORECASE)
 
 
 def redact(text: str, secrets: Iterable[str | None] = ()) -> str:
-    """text 안의 비밀 값을 가린다. 원래 모양, URL 인코딩한 모양, serviceKey= 뒤의 값을 모두 가린다."""
+    """text 안의 비밀 값을 가린다. 원래 모양, URL 인코딩한 모양, JSON 글에 든 모양, serviceKey= 뒤의 값을 가린다."""
     for secret in secrets:
         if not secret:
             continue
-        for form in {secret, quote(secret, safe=""), quote_plus(secret)}:
+        in_json = json.dumps(secret, ensure_ascii=False)[1:-1]  # 따옴표나 역슬래시가 있으면 원래 모양과 다르다
+        for form in {secret, quote(secret, safe=""), quote_plus(secret), in_json}:
             text = text.replace(form, MASK)
     return _SERVICE_KEY_PARAM.sub(r"\g<1>" + MASK, text)
 
@@ -60,5 +65,5 @@ def configure_logging(
     root.handlers[:] = [handler]
     root.setLevel(level)
     # httpx2와 httpcore2는 anthropic SDK(2.x)가 쓰는 HTTP 라이브러리다. 요청 줄을 INFO로 찍는다.
-    for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
+    for name in ("httpx", "httpcore", "httpx2", "httpcore2", "anthropic"):
         logging.getLogger(name).setLevel(logging.WARNING)
