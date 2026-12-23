@@ -26,6 +26,7 @@ from real_estate_qa_agent.sqltool import SqlLimits, SqlTool
 # 아직 어떤 실행 기록에도 쓰이지 않은 판이면(v0.2의 문항과 조건을 굳히기 전) 그 판의 해시만 고쳐도 된다.
 KNOWN_VERSIONS = {
     1: "694e39fde8546b2cc7ad0ee6168ed29ac3880b8bf2e3c5ce096688947c5ae049",
+    2: "db2f6fb1739dfbbf12be265f74244ba150410c6150e6fa7992732afc8dde1b95",
 }
 
 
@@ -123,6 +124,7 @@ SNIPPETS = [
     ("deal_date >= DATE '2024-07-01' AND deal_date < DATE '2024-08-01'", "SELECT count(*) FROM apt_trade WHERE {}"),
     ("exclu_use_ar >= 84 AND exclu_use_ar < 85", "SELECT count(*) FROM apt_trade WHERE {}"),
     ("apt_nm LIKE '%은마%'", "SELECT count(*) FROM apt_trade WHERE {}"),
+    ("estate_agent_sgg_nm LIKE '%서울 강남구%'", "SELECT count(*) FROM apt_trade WHERE {}"),
     ('AS "평균 거래금액(만원)"', "SELECT 1 {}"),
 ]
 

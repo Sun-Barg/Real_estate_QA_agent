@@ -37,6 +37,7 @@ from real_estate_qa_agent.config import load_settings
 from real_estate_qa_agent.errors import AgentSetupError
 from real_estate_qa_agent.graph import Agent
 from real_estate_qa_agent.model import DEFAULT_MODEL, build_model
+from real_estate_qa_agent.prompt import load_prompt
 from real_estate_qa_agent.records import append_record, read_records
 from real_estate_qa_agent.sqltool import SqlLimits, SqlResult, SqlTool
 
@@ -102,7 +103,7 @@ def test_trace_adds_the_sql_and_what_was_spent(loaded_env: AgentDb, capsys) -> N
     out = capsys.readouterr().out
     assert out.startswith("-- SQL 1 (")
     assert f"초, 1행)\n{COUNT_SQL}\n" in out
-    assert "-- 모델 fake-model-for-tests, 프롬프트 판 1, 요청 2번, SQL 1번, " in out
+    assert f"-- 모델 fake-model-for-tests, 프롬프트 판 {load_prompt().version}, 요청 2번, SQL 1번, " in out
     # 200×4 + 40×20 = 1,600 (100만분의 1달러)
     assert "-- 토큰: 입력 200, 캐시에 씀 0, 캐시에서 읽음 0, 출력 40. 비용 0.0016달러" in out
 
@@ -170,7 +171,7 @@ def test_every_question_leaves_a_record(loaded_env: AgentDb, runs_dir: Path) -> 
     first, second = read_records(runs_dir / "ask" / "records.jsonl")
     assert (first["question"], first["outcome"], first["cost_usd"]) == (QUESTION, "answer", 0.0016)
     assert (first["sql"][0]["query"], first["sql"][0]["rows"]) == (COUNT_SQL, [[2]])
-    assert first["answer"]["answer_text"] == ANSWER_TEXT and first["prompt_version"] == 1
+    assert first["answer"]["answer_text"] == ANSWER_TEXT and first["prompt_version"] == load_prompt().version
     assert first["elapsed_s"] > 0
     assert (second["outcome"], second["cost_usd"]) == ("refusal", 0.0008)
 
