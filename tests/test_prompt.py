@@ -27,6 +27,7 @@ from real_estate_qa_agent.sqltool import SqlLimits, SqlTool
 KNOWN_VERSIONS = {
     1: "694e39fde8546b2cc7ad0ee6168ed29ac3880b8bf2e3c5ce096688947c5ae049",
     2: "db2f6fb1739dfbbf12be265f74244ba150410c6150e6fa7992732afc8dde1b95",
+    3: "72e7e9643b1068c246a5f555395f0faf6072d3d98a6c51a48ad2bfcd16731f7c",
 }
 
 
