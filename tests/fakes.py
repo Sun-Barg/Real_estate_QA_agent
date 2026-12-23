@@ -86,7 +86,7 @@ def gateway_error(code: str, err_msg: str, auth_msg: str = "가짜 오류 설명
     """공공데이터포털 관문의 오류 응답.
 
     이 모양은 기술문서에 없다. 태그와 그 순서는 2026-12-21에 일부러 틀린 키로 받은 오류(30) 하나를
-    따른다(docs/design.md 변경 기록). 오류 이름은 errMsg에, 사람이 읽는 설명은 returnAuthMsg에 왔다.
+    따른다(docs/design_v0.1.md 변경 기록). 오류 이름은 errMsg에, 사람이 읽는 설명은 returnAuthMsg에 왔다.
     한도 오류(22)는 받아 본 적이 없고, 같은 모양으로 온다고 가정한다.
     """
     return (

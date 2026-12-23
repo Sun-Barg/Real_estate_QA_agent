@@ -20,7 +20,7 @@
   닫힐 때까지 load가 막힌다. 그래서 호출이 끝날 때마다 이 연결의 세션 잠금을 모두 푼다.
 
 같은 내용을 tests/test_sqltool.py가 확인한다. 막지 않는 것도 있다. SELECT만 가진 계정도 PUBLIC에 열린 함수는
-부를 수 있다(예: pg_sleep은 시간 제한이 끊고, pg_logical_emit_message는 WAL에 기록을 남긴다). docs/design.md의
+부를 수 있다(예: pg_sleep은 시간 제한이 끊고, pg_logical_emit_message는 WAL에 기록을 남긴다). docs/design_v0.2.md의
 '알려진 한계'에 적었다.
 
 DB 오류(문법, 권한, 시간 초과)는 예외로 올리지 않고 SqlResult.error에 담아 돌려준다. 모델이 오류 글을 보고

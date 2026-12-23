@@ -5,9 +5,9 @@
 - 테스트용 XML은 가짜 값으로 만든다. 실제 응답을 테스트 파일로 옮기지 않는다.
 - `data/`, `.env`, `claude/`는 올리지 않는다(.gitignore).
 - 커밋 전에 `uv run pytest`를 돌린다. DB 시험이 건너뛰어졌으면 그 사실을 함께 알린다.
-- 응답 형식에 대한 가정(정상 결과코드, 해제여부 값 등)을 바꾸면 `src/real_estate_qa_agent/parse.py`, `schema.sql`, 테스트, `docs/design.md`를 함께 고친다.
+- 응답 형식에 대한 가정(정상 결과코드, 해제여부 값 등)을 바꾸면 `src/real_estate_qa_agent/parse.py`, `schema.sql`, 테스트를 함께 고치고 `docs/design_v0.1.md`의 변경 기록에 적는다(태그를 단 판의 본문은 고치지 않는다. 규칙은 `docs/design.md`).
 - 시스템 프롬프트(`src/real_estate_qa_agent/system_prompt.md`)의 본문을 고치면 판 번호를 올리고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 해시는 고치지 않는다.
-- 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 `questions/v0.2/test.jsonl`과 `data/review/v0.2/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.2/`와 `results/v0.2/` 아래)를 열지 않는다.
+- 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 `questions/v0.2/test.jsonl`과 `data/review/v0.2/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.2/`와 `results/v0.2/` 아래)를 열지 않는다. 시험 문항의 틀이 든 `src/real_estate_qa_agent/questions/templates/`, `tests/recount.py`, `tests/test_questions*.py`, `docs/questions_v0.2.md`도 열지 않는다.
 - `questions/v0.2/`의 파일은 `python -m real_estate_qa_agent.questions build`가 쓴다. 손으로 고치지 않고, 커밋한 뒤에는 다시 만들지도 않는다. 질문 틀의 글을 고치면 `tests/recount.py`의 정규식도 함께 고치고 `uv run python tests/recount.py`로 원본 XML과 다시 견준다.
 - `python -m real_estate_qa_agent.ask`와 `python -m real_estate_qa_agent.evaluate run`은 모델 API를 불러 요금이 나온다. 작성자가 PC에서만 돌린다. `evaluate check`와 `evaluate grade`는 요금이 없다. 테스트는 가짜 모델만 쓰고 실제 API에 나가지 않는다.
 - `data/runs/v0.2/`의 기록은 돈을 내고 얻은 것이고 쓴 돈의 합도 여기서 센다. 지우거나 고치지 않는다.
