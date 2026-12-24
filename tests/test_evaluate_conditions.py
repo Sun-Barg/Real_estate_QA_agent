@@ -225,27 +225,52 @@ def test_records_without_conditions_are_not_a_run(tmp_path: Path, clean_git: Non
 # ---- 저장소의 상태
 
 
+def git(folder: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit_file(folder: Path) -> str:
+    """folder의 저장소에 파일 하나를 커밋하고 그 커밋을 돌려준다."""
+    (folder / "file").write_text("1", encoding="utf-8")
+    git(folder, "add", "file")
+    author = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+    git(folder, *author, "commit", "-qm", "1")
+    return git(folder, "rev-parse", "HEAD")
+
+
 def test_git_state_tells_the_commit_and_whether_anything_is_uncommitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
-
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     assert git_state() == (None, True)  # 저장소가 아니다
-    git("init", "-q")
+    git(tmp_path, "init", "-q")
     assert git_state() == (None, True)  # 커밋이 없다
-    (tmp_path / "file").write_text("1", encoding="utf-8")
-    git("add", "file")
-    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "1")
-    commit = git("rev-parse", "HEAD")
+    commit = commit_file(tmp_path)
     assert git_state() == (commit, False)
     (tmp_path / "file").write_text("2", encoding="utf-8")
     assert git_state() == (commit, True)
-    git("checkout", "-q", "file")
+    git(tmp_path, "checkout", "-q", "file")
     (tmp_path / "새 파일").write_text("", encoding="utf-8")  # 추적하지 않는 파일도 커밋에 없는 것이다
     assert git_state() == (commit, True)
+
+
+def test_changes_in_one_folder_can_be_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """채점 결과를 results/에 쓴 뒤에 다시 채점해도, 코드가 그대로면 커밋하지 않은 변경으로 적지 않는다."""
+    git(tmp_path, "init", "-q")
+    commit = commit_file(tmp_path)
+    (tmp_path / "results" / "v0.2").mkdir(parents=True)
+    (tmp_path / "results" / "v0.2" / "새 결과").write_text("", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    for folder in (tmp_path, tmp_path / "docs"):  # 저장소의 어느 폴더에서 돌려도 같다
+        monkeypatch.chdir(folder)
+        assert git_state() == (commit, True)  # 시험 세트를 시작할 때 보는 것은 그대로 모든 변경이다
+        assert git_state(outside="results") == (commit, False)
+    (tmp_path / "results_2").write_text("", encoding="utf-8")
+    assert git_state(outside="results") == (commit, True)
+    (tmp_path / "results_2").unlink()
+    (tmp_path / "file").write_text("2", encoding="utf-8")
+    assert git_state(outside="results") == (commit, True)
 
 
 def test_missing_git_counts_as_uncommitted(monkeypatch: pytest.MonkeyPatch) -> None:

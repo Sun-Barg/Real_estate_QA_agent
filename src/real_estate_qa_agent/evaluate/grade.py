@@ -7,7 +7,10 @@
 본다.
 
 실패 갈래(결정 9와 2026-12-22에 정한 것 1): Failure에 적은 순서대로 먼저 맞는 것 하나를 붙인다. 'SQL 결과 틀림'의
-세부 원인은 사람이 붙인다.
+세부 원인은 손으로 붙인다(causes.py).
+
+글자로 적은 숫자(2026-12-24에 정한 것 2): 숫자 열에 842 대신 "842"를 적은 답은 틀린 답이다. 그것만 아니면 맞았을
+답인지는 따로 알려 주고(right_as_numbers), 맞고 틀림은 바꾸지 않는다.
 
 근거 일치(결정 7과 2026-12-22에 정한 것 2): status가 '답함'인 답만 본다. 답에 적힌 SQL을 다시 돌린 결과와 행 수가 같고,
 답의 열마다 값이 모두 같은 열이 결과에 있으면 일치다. 숫자는 답에 적힌 자릿수로 반올림해 같아도 일치로 보되 따로
@@ -16,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -161,3 +165,23 @@ def grade(question: Question, record: Mapping[str, Any], rerun: Callable[[str], 
         extra_columns=max(0, len(answer.columns) - len(found) - labels),
         grounding=grounded,
     )
+
+
+# 숫자 하나만 적은 글자. 천 단위 쉼표는 있어도 되고, 단위나 다른 글자가 붙은 것("3건")은 들지 않는다.
+_NUMBER_TEXT = re.compile(r"-?(0|[1-9][0-9]*|[1-9][0-9]{0,2}(,[0-9]{3})+)(\.[0-9]+)?")
+
+
+def _as_number(value: Cell) -> Cell | Decimal:
+    """글자로 적은 숫자를 숫자로 바꾼다. 그 밖의 값은 그대로 준다."""
+    if isinstance(value, str) and _NUMBER_TEXT.fullmatch(value.strip()):
+        return Decimal(value.strip().replace(",", ""))
+    return value
+
+
+def right_as_numbers(question: Question, record: Mapping[str, Any], result: Grade) -> bool:
+    """틀렸다고 채점한 답이, 글자로 적은 숫자를 숫자로 바꿔 읽으면 맞는 답인지. result는 이 기록을 채점한 것이다."""
+    if result.failure not in (Failure.WRONG_COPY, Failure.WRONG_RESULT):
+        return False
+    # 바꾼 열을 원래 열 옆에 나란히 붙여 다시 견준다. 남는 열은 보지 않으므로 글자로 맞던 열은 그대로 맞는다.
+    rows = [(*row, *map(_as_number, row)) for row in answer_of(record).rows]
+    return same_table(question.columns, question.rows, rows)

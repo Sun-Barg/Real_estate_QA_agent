@@ -45,10 +45,16 @@ def questions_sha256(path: Path) -> str:
     return _sha256(path.read_text(encoding="utf-8"))
 
 
-def git_state() -> tuple[str | None, bool]:
-    """(커밋, 커밋하지 않은 변경이 있는지). git이 없거나 저장소가 아니면 (None, True)."""
+def git_state(*, outside: str | None = None) -> tuple[str | None, bool]:
+    """(커밋, 커밋하지 않은 변경이 있는지). git이 없거나 저장소가 아니면 (None, True).
+
+    outside를 주면 저장소 맨 위의 그 폴더에서 달라진 것은 변경으로 세지 않는다.
+    """
+    status = ["status", "--porcelain"]
+    if outside is not None:
+        status += ["--", ":(top)", f":(top,exclude){outside}"]
     outputs = []
-    for command in (("rev-parse", "HEAD"), ("status", "--porcelain")):
+    for command in (["rev-parse", "HEAD"], status):
         try:
             done = subprocess.run(["git", *command], capture_output=True, text=True, encoding="utf-8", check=False)
         except OSError:

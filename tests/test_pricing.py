@@ -1,4 +1,4 @@
-"""비용 계산 시험. 기대하는 값은 가격표(2026-12-22에 읽음)를 보고 손으로 셈한 것이다."""
+"""비용 계산 시험. 기대하는 값은 가격표(2026-12-24에 읽음)를 보고 손으로 셈한 것이다."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from real_estate_qa_agent.errors import AgentSetupError
 from real_estate_qa_agent.model import DEFAULT_MODEL
 from real_estate_qa_agent.pricing import PRICES, cost_usd, price_of
 
-OPUS, HAIKU = "claude-opus-5-6", "claude-haiku-5-5"
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 MILLION = 1_000_000
 
 
@@ -29,6 +29,21 @@ MILLION = 1_000_000
 )
 def test_opus_cost_is_each_kind_of_token_times_its_price(usage: dict, dollars: str) -> None:
     assert cost_usd(OPUS, usage) == Decimal(dollars)
+
+
+@pytest.mark.parametrize(
+    ("usage", "dollars"),
+    [
+        (fake_usage(MILLION, 0), "2"),
+        (fake_usage(0, MILLION), "10"),
+        (fake_usage(0, 0, written=MILLION), "2.5"),
+        (fake_usage(0, 0, read=MILLION), "0.1"),
+        # 100×2 + 20×10 + 3,000×2.5 + 5,000×0.1 = 8,400 (100만분의 1달러)
+        (fake_usage(100, 20, written=3_000, read=5_000), "0.0084"),
+    ],
+)
+def test_sonnet_cost_is_each_kind_of_token_times_its_price(usage: dict, dollars: str) -> None:
+    assert cost_usd(SONNET, usage) == Decimal(dollars)
 
 
 def test_cache_tokens_may_be_absent_or_null() -> None:

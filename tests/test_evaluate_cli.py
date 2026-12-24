@@ -77,6 +77,8 @@ def bench(agent_env: AgentDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(cli, "QUESTIONS_DIR", folder)
     monkeypatch.setattr(scope, "scope_mismatches", lambda conn: [])  # 임시 스키마에는 거래가 없다
     monkeypatch.setattr(conditions, "git_state", lambda: ("a" * 40, False))
+    # 채점할 때는 results/에서 달라진 것을 빼고 본다.
+    monkeypatch.setattr(cli, "git_state", lambda *, outside: {"results": ("b" * 40, False)}[outside])
     return folder
 
 
@@ -114,6 +116,7 @@ def test_run_then_grade(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixtu
     assert [line["grounding"] for line in grades] == ["exact", "rounded", "rounded", "exact", None, None]
     summary = (folder / "summary.md").read_text(encoding="utf-8")
     assert summary.startswith("# 평가 결과: dev-1\n") and "| **앞 다섯 범주 합** | 4 | 4 | 100.0% | 0 |" in summary
+    assert f"- 실행한 커밋: {'a' * 40}\n- 채점한 커밋: {'b' * 40}\n" in summary
     assert "이 실행에 쓴 돈은 모두 0.1100달러입니다" in summary
     assert "v0.2에 지금까지 쓴 돈은 1.61달러이고 상한은 30달러입니다." in summary  # ask에 쓴 1.5달러까지
 
@@ -203,17 +206,17 @@ def test_keys_never_reach_the_records(bench: Path, runs_dir: Path, monkeypatch: 
 
 
 def test_repeats_and_model_can_be_given(bench: Path, runs_dir: Path) -> None:
-    class Haiku(Oracle):
+    class Sonnet(Oracle):
         def invoke(self, messages: Sequence[Any], /) -> AIMessage:
             reply = super().invoke(messages)
-            reply.response_metadata["model"] = "claude-haiku-5-5"
+            reply.response_metadata["model"] = "claude-sonnet-5-6"
             return reply
 
-    factory = Factory(Haiku())
-    assert cli.main([*RUN, "--repeats", "2", "--model", "claude-haiku-5-5"], model_factory=factory) == 0
-    assert factory.calls[0][1]["model"] == "claude-haiku-5-5"
+    factory = Factory(Sonnet())
+    assert cli.main([*RUN, "--repeats", "2", "--model", "claude-sonnet-5-6"], model_factory=factory) == 0
+    assert factory.calls[0][1]["model"] == "claude-sonnet-5-6"
     records = read_records(runs_dir / "dev-1" / "records.jsonl")
-    assert len(records) == 12 and records[0]["cost_usd"] == 0.0005  # 2,500토큰 두 번, 100만에 0.10달러
+    assert len(records) == 12 and records[0]["cost_usd"] == 0.01  # 2,500토큰 두 번, 100만에 2달러
 
 
 # ---- 모델을 부르기 전에 멈추는 경우
@@ -392,6 +395,39 @@ def test_grading_twice_gives_the_same_grades(bench: Path, runs_dir: Path) -> Non
     assert cli.main(["grade", "dev-1"]) == 0
     assert (runs_dir / "dev-1" / "grades.jsonl").read_bytes() == first
     assert records.read_bytes() == before  # 채점은 기록을 고치지 않는다
+
+
+def test_causes_written_by_hand_are_read_wherever_the_results_go(
+    bench: Path, runs_dir: Path, causes_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Wrong(Oracle):
+        """둘째 요청(첫 문항의 답)에서 표의 값과 SQL을 모두 틀리게 낸다."""
+
+        def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+            reply = super().invoke(messages)
+            if self.requests == 2:
+                (block,) = reply.content
+                block["text"] = json.dumps(json.loads(block["text"]) | {"sql": "SELECT 5", "rows": [[5]]})
+            return reply
+
+    assert cli.main(RUN, model_factory=Factory(Wrong())) == 0
+    assert cli.main(["grade", "dev-1"]) == 0
+    summary = runs_dir / "dev-1" / "summary.md"
+    assert "| 아직 붙이지 않음 | 1 |" in summary.read_text(encoding="utf-8")
+
+    written = {"question_id": "A01", "repeat": 1, "cause": "해제 건 처리", "why": "가짜 까닭"}
+    causes_dir.mkdir()
+    (causes_dir / "dev-1_causes.jsonl").write_text(json.dumps(written, ensure_ascii=False), encoding="utf-8")
+    assert cli.main(["grade", "dev-1"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "| 해제 건 처리 | 1 |" in text and "| 아직 붙이지 않음 | 0 |" in text
+    first = (runs_dir / "dev-1" / "grades.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    assert json.loads(first)["cause"] == "해제 건 처리"
+
+    capsys.readouterr()
+    (causes_dir / "dev-1_causes.jsonl").write_text(json.dumps(written | {"repeat": 2}), encoding="utf-8")
+    assert "dev-1_causes.jsonl의 1번째 줄이 맞지 않습니다" in refused(["grade", "dev-1"], capsys)
+    assert summary.read_text(encoding="utf-8") == text  # 맞지 않으면 앞서 쓴 결과도 그대로 둔다
 
 
 def test_out_writes_a_copy_for_the_repository(bench: Path, runs_dir: Path, tmp_path: Path) -> None:

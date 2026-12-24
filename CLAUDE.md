@@ -12,8 +12,8 @@
 - `python -m real_estate_qa_agent.ask`와 `python -m real_estate_qa_agent.evaluate run`은 모델 API를 불러 요금이 나온다. 작성자가 PC에서만 돌린다. `evaluate check`와 `evaluate grade`는 요금이 없다. 테스트는 가짜 모델만 쓰고 실제 API에 나가지 않는다.
 - `data/runs/v0.2/`의 기록은 돈을 내고 얻은 것이고 쓴 돈의 합도 여기서 센다. 지우거나 고치지 않는다.
 - 위 규칙의 예외는 하나다. 기록의 줄이 깨져 명령이 멈추면 작성자의 확인을 받고 이렇게 한다. `records.jsonl`을 같은 폴더에 `records_broken_<날짜>.jsonl`로 복사해 두고, `records.jsonl`에서 깨진 줄만 뺀다. 그 줄에 쓴 돈은 `data/runs/v0.2/lost/records.jsonl`에 `{"cost_usd": 금액, "note": "날짜, 실행 이름, 까닭"}` 한 줄로 적어 상한에 계속 들게 한다. 금액은 깨진 줄에 남은 `cost_usd`이고, 남아 있지 않으면 Console의 금액에서 다른 기록의 합을 뺀 값이다. 뺀 문항은 같은 명령을 다시 돌리면 새로 묻는다. 결과를 보고 고른 것이 아니므로 시험 세트에서도 그렇게 한다.
-- 채점 규칙과 통과 기준(`evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값)은 시험 세트를 돌린 뒤에는 고치지 않는다.
+- 시험 세트를 돌린 뒤에는 평가 계획(`docs/evaluation_v0.2.md`의 본문)과, 채점 규칙과 통과 기준(`questions/compare.py`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`)을 고치지 않는다. 예외는 코드가 평가 계획과 다르게 동작하는 것이 드러났을 때뿐이다. 작성자의 확인을 받아 코드를 계획에 맞추고, 고치기 전과 뒤의 숫자를 함께 적는다.
 - 가격표(`src/real_estate_qa_agent/pricing.py`)를 고치면 확인한 날짜(`PRICES_READ_ON`)도 함께 고친다.
 - 측정하지 않은 숫자를 문서에 쓰지 않는다. 숫자에는 조건(판, 데이터의 지역과 기간, 실행한 날)을 붙인다.
-- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate grade`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다.
+- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate grade`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/v0.2/<실행 이름>_causes.jsonl`뿐이다.
 - 답이나 문서가 법률·세무 판단이나 투자 권유로 읽히지 않게 한다. 특정 개인을 찾거나 모아 보는 기능은 만들지 않는다.

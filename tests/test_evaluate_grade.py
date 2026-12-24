@@ -19,6 +19,7 @@ from real_estate_qa_agent.evaluate.grade import (
     Grounding,
     grade,
     grounding,
+    right_as_numbers,
 )
 from real_estate_qa_agent.graph import Outcome
 from real_estate_qa_agent.questions.compare import same_table
@@ -169,6 +170,55 @@ def test_failures_and_labels_line_up() -> None:
     ]
     assert {outcome.value for outcome in Outcome} - {"answer"} == {failure.value for failure in list(Failure)[:7]}
     assert set(GROUNDING_LABELS) == set(Grounding)
+
+
+# ---- 글자로 적은 숫자
+
+
+@pytest.mark.parametrize(
+    ("question", "rows", "expected"),
+    [
+        (SEVEN, (("7",),), True),
+        (SEVEN, ((" 7 ",),), True),
+        (SEVEN, (("8",),), False),
+        (SEVEN, ((8,),), False),
+        (SEVEN, (("7건",),), False),  # 단위가 붙은 글자는 숫자로 읽지 않는다
+        (SEVEN, (("07",),), False),
+        (SEVEN, (("",),), False),
+        (SEVEN, (("7",), ("7",)), False),  # 행 수가 다르면 글자 때문에 틀린 것이 아니다
+        (TWO_ROWS, (("가온타운", "84.3"), ("나래마을", "60.0")), True),
+        (TWO_ROWS, (("가온타운", 84.3), ("나래마을", "60.0")), True),  # 한 행만 글자로 적었어도 같다
+        (TWO_ROWS, (("가온타운", "84.3"), ("다솜마을", "60.0")), False),  # 단지명도 틀렸다
+        (make_question("A02", rows=((1_234_567,),)), (("1,234,567",),), True),
+        (make_question("A02", rows=((1_234_567,),)), (("1234,567",),), False),  # 천 단위 쉼표가 아니다
+        (make_question("A02", rows=((-5,),)), (("-5",),), True),
+        (make_question("A02", (MEAN,), ((0.5,),)), (("0.5",),), True),
+    ],
+)
+def test_answer_that_is_wrong_only_because_numbers_are_text(question: Any, rows: tuple, expected: bool) -> None:
+    """2026-12-24에 정한 것 2. 채점은 틀린 답 그대로이고, 숫자로 바꿔 읽으면 맞는지만 따로 안다."""
+    record, other = answered(*rows), ((0,) * len(question.columns),)
+    for source, failure in ((question.rows, Failure.WRONG_COPY), (other, Failure.WRONG_RESULT)):
+        result = grade(question, record, reruns(table(*source)))
+        assert result.failure is failure
+        assert right_as_numbers(question, record, result) is expected
+
+
+def test_text_columns_keep_the_text_they_were_written_as() -> None:
+    """숫자로만 된 글자가 정답인 열은 글자 그대로 견준다. 쉼표를 빼서 읽는 것은 숫자 열에만 뜻이 있다."""
+    question = make_question("B01", (NAME, COUNT), (("1,001", 7),))
+    record = answered(("1,001", "7"))
+    assert right_as_numbers(question, record, grade(question, record, reruns(table(("1,001", 7)))))
+
+
+def test_only_wrong_tables_are_read_again_as_numbers() -> None:
+    """맞은 답과, 표가 아닌 까닭으로 틀린 답에는 뜻이 없다."""
+    right = answered((7,))
+    assert not right_as_numbers(SEVEN, right, grade(SEVEN, right, reruns(table((7,)))))
+    other_status = answered(("7",), status="no_match")
+    assert not right_as_numbers(SEVEN, other_status, grade(SEVEN, other_status, never))
+    stopped = {"outcome": "truncated", "answer": None}
+    assert not right_as_numbers(SEVEN, stopped, grade(SEVEN, stopped, never))
 
 
 # ---- 근거 일치

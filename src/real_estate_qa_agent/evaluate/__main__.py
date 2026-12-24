@@ -31,10 +31,11 @@ from ..report import KST
 from ..role import check_agent_role
 from ..sqltool import SqlLimits, SqlTool
 from . import REPEATS, SETS, pick
-from .conditions import build_conditions, open_run, questions_sha256, read_conditions
+from .causes import causes_path
+from .conditions import build_conditions, git_state, open_run, questions_sha256, read_conditions
 from .runner import Budget, Runner, make_jobs, remaining
 from .selfcheck import selfcheck
-from .summary import build_summary, grade_all, grade_line
+from .summary import add_causes, build_summary, grade_all, grade_line
 
 log = logging.getLogger("real_estate_qa_agent")
 
@@ -143,7 +144,7 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
     # 답에 적힌 SQL은 그 실행이 쓴 제한으로 다시 돌린다.
     tool, jobs = SqlTool(conn, SqlLimits(**same["sql_limits"])), make_jobs(questions, same["repeats"])
     _confirm_answers(tool, questions)
-    graded = grade_all(jobs, found, tool.run)
+    graded = add_causes(grade_all(jobs, found, tool.run), causes_path(args.name))
     grades = "".join(json.dumps(grade_line(item), ensure_ascii=False) + "\n" for item in graded)
     summary = build_summary(
         args.name,
@@ -151,6 +152,8 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
         jobs,
         found,
         graded,
+        # 채점하는 코드가 어느 커밋의 것인지 적으려는 것이다. 앞서 쓴 채점 결과와 원인 파일은 코드가 아니다.
+        graded_at=git_state(outside="results"),
         spent_total=records.spent_usd(records.RUNS_DIR),
         total_limit=records.TOTAL_LIMIT_USD,
         now=datetime.now(KST),

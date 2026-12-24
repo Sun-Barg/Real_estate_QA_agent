@@ -20,7 +20,7 @@ from typing import Any
 
 from .errors import AgentSetupError
 
-PRICES_READ_ON = "2026-12-22"
+PRICES_READ_ON = "2026-12-24"
 _MILLION = 1_000_000
 # 추론 지역이 미국으로 묶인 요청에는 모든 토큰 값이 1.1배다. 이 코드는 지역을 정해 보내지 않지만, 워크스페이스의
 # 기본값이 미국이면 붙을 수 있어 응답이 알려 준 지역을 본다.
@@ -51,7 +51,9 @@ def _price(*per_million: str) -> Price:
 
 PRICES: dict[str, ModelPrice] = {
     "claude-opus-5-6": ModelPrice(_price("4", "5", "0.20", "20")),
-    # 선택 항목인 둘째 모델(결정 2)
+    # 시험 세트를 함께 돌리는 둘째 모델(2026-12-24에 정한 것 6, docs/evaluation_v0.2.md)
+    "claude-sonnet-5-6": ModelPrice(_price("2", "2.50", "0.10", "10")),
+    # v0.2에서는 돌리지 않는다. 긴 프롬프트에 다른 값이 붙는 모델이라 그 셈과 시험을 남겨 둔다.
     "claude-haiku-5-5": ModelPrice(
         _price("0.10", "0.125", "0.01", "0.50"),
         long_over=100_000,

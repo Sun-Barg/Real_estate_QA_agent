@@ -123,13 +123,14 @@ def test_limits_given_to_the_model_reach_the_tool_description() -> None:
     assert all(phrase in tool["description"] for phrase in ("3초", "7행", "2번"))
 
 
-def test_another_model_name_changes_only_the_model_field() -> None:
-    """선택 항목인 두 번째 모델(결정 2)로 돌려도 나머지 설정은 같다. 이 이름은 설치본이 아는 이름이다."""
+@pytest.mark.parametrize("name", ["claude-sonnet-5-6", "claude-haiku-5-5"])
+def test_another_model_name_changes_only_the_model_field(name: str) -> None:
+    """둘째 모델(claude-sonnet-5-6)로 돌려도 나머지 설정은 같다. claude-haiku-5-5는 설치본이 아는 이름이라 함께 본다."""
     first, second = FakeClaudeApi([answer_reply()]), FakeClaudeApi([answer_reply()])
     ask_once(first)
-    ask_once(second, model="claude-haiku-5-5")
+    ask_once(second, model=name)
     ours, other = first.bodies[0], second.bodies[0]
-    assert (ours.pop("model"), other.pop("model")) == (DEFAULT_MODEL, "claude-haiku-5-5")
+    assert (ours.pop("model"), other.pop("model")) == (DEFAULT_MODEL, name)
     assert ours == other
 
 

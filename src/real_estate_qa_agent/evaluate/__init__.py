@@ -1,4 +1,6 @@
-"""질문 세트로 에이전트를 돌리고 채점한다(v0.2 결정 7~11과 2026-12-22에 정한 일곱 가지).
+"""질문 세트로 에이전트를 돌리고 채점한다(v0.2 결정 7~11, 2026-12-22와 2026-12-24에 정한 일곱 가지씩).
+
+시험 세트를 돌리기 전에 굳힌 조건과 규칙은 docs/evaluation_v0.2.md에 있다.
 
     uv run python -m real_estate_qa_agent.evaluate check                           # 요금 없음
     uv run python -m real_estate_qa_agent.evaluate run pilot --set pilot --max-usd 3   # 요금이 나온다
@@ -8,7 +10,8 @@
   함정 SQL의 답을 내면 모두 틀려야 한다(selfcheck.py).
 - run: 세트의 문항을 회차 수만큼 돌리고 한 번 돌 때마다 기록 한 줄을 쓴다(runner.py). 모델을 부르기 전에 정답 SQL을
   다시 돌려 파일의 정답과 견주고, 위의 check를 이번에 돌릴 문항으로 한다. 멈췄으면 같은 명령을 다시 돌려 잇는다.
-- grade: 기록만 읽어 채점하고(grade.py) 요약을 쓴다(summary.py). 모델을 부르지 않으므로 몇 번이든 다시 할 수 있다.
+- grade: 기록만 읽어 채점하고(grade.py) 요약을 쓴다(summary.py). 손으로 붙인 세부 원인이 있으면 합친다(causes.py).
+  모델을 부르지 않으므로 몇 번이든 다시 할 수 있다.
 
 실행 하나가 폴더 하나다: data/runs/v0.2/<실행 이름>/
     conditions.json   시작할 때의 조건. 이어 할 때 하나라도 다르면 시작하지 않는다(conditions.py)

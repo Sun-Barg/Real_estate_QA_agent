@@ -1,4 +1,4 @@
-"""요약 시험: 표의 숫자가 기록에서 따로 센 값과 같은지, 통과 기준의 경계, 올려도 되는 것만 담는지.
+"""요약 시험: 표의 숫자가 기록에서 따로 센 값과 같은지, 통과 기준의 경계와 판정 보류, 올려도 되는 것만 담는지.
 
 기록은 파일로 읽었을 때의 모양(JSON)으로 지어낸다. 답에 적힌 SQL을 다시 돌리는 자리에는 가짜를 끼운다.
 """
@@ -18,13 +18,18 @@ import pytest
 from fake_set import make_question, small_set
 
 from real_estate_qa_agent.answer import Status
+from real_estate_qa_agent.errors import EvaluateError
+from real_estate_qa_agent.evaluate.causes import CAUSES, causes_path
 from real_estate_qa_agent.evaluate.runner import make_jobs
 from real_estate_qa_agent.evaluate.summary import (
+    BROKEN,
     PASS_BROKEN,
     PASS_CORRECT,
+    PASS_MODEL,
     PASS_REPEATS,
     PASS_STATUS,
     Graded,
+    add_causes,
     build_summary,
     grade_all,
     grade_line,
@@ -99,6 +104,11 @@ def record_of(
     return json.loads(json.dumps(record))
 
 
+# 시험 세트와 같은 크기의 가짜 문항: 앞 다섯 범주 50, 여섯째 범주 10
+FIRST_FIVE = [make_question(f"A{n:02d}") for n in range(1, 51)]
+SIXTH = [make_question(f"F{n:02d}", (), (), sql=None, status=Status.OUT_OF_SCOPE) for n in range(1, 11)]
+
+
 def rerun(query: str) -> SqlResult:
     return SqlResult(query=query, columns=("n",), rows=((-1,),))
 
@@ -108,16 +118,24 @@ def graded_of(questions: Sequence[Question], repeats: int, records: list[dict[st
 
 
 def summary_of(
-    questions: Sequence[Question], records: list[dict[str, Any]], *, set_name: str = "dev", repeats: int = 1
+    questions: Sequence[Question],
+    records: list[dict[str, Any]],
+    *,
+    set_name: str = "dev",
+    repeats: int = 1,
+    **changes: Any,
 ) -> str:
-    same = CONDITIONS["same"] | {"set": set_name, "repeats": repeats, "question_ids": [q.id for q in questions]}
+    """요약 글. changes는 조건 파일에서 바꿀 값이다."""
+    ids = [question.id for question in questions]
+    same = CONDITIONS["same"] | {"set": set_name, "repeats": repeats, "question_ids": ids} | changes
     jobs = make_jobs(questions, repeats)
     return build_summary(
         "이름",
         {"same": same, "noted": {}},
         jobs,
         records,
-        grade_all(jobs, records, rerun),
+        add_causes(grade_all(jobs, records, rerun), causes_path("이름")),
+        graded_at=("b" * 40, False),
         spent_total=Decimal("4.5"),
         total_limit=Decimal(30),
         now=NOW,
@@ -190,10 +208,13 @@ def test_numbers_match_a_separate_count_of_the_records() -> None:
     assert cells(text, "호출 한도 초과") == [str(count("ABDF", "call_limit"))]
     assert cells(text, "범위 판단 틀림") == [str(count("ABDF", "status") + count("F", "값"))]
     assert cells(text, "SQL 결과 틀림") == [str(count("ABD", "값"))]
+    # 오류로 끝난 회차가 있는 문항은 '맞은 횟수'로 세지 않고 따로 센다.
+    kinds = [[r["kind"] for r in records if r["question_id"] == q.id] for q in questions]
+    whole = [three.count("맞음") for three in kinds if "error" not in three]
+    assert 0 < len(whole) < len(questions)
     for wins in range(4):
-        ids = [q.id for q in questions]
-        won = [sum(r["question_id"] == i and r["kind"] == "맞음" for r in records) for i in ids]
-        assert cells(text, f"3번 가운데 {wins}번 맞음") == [str(won.count(wins))]
+        assert cells(text, f"3번 가운데 {wins}번 맞음") == [str(whole.count(wins))]
+    assert cells(text, "오류이거나 아직 돌리지 않은 회차가 있음") == [str(len(questions) - len(whole))]
     counted = [r["cost_usd"] for r in records if r["kind"] != "error"]
     four = (sum(counted), sum(counted) / len(counted), median(counted), max(counted))
     assert cells(text, "비용(달러)") == [f"{value:.4f}" for value in four]
@@ -210,6 +231,38 @@ def test_standard_error_counts_questions_not_runs() -> None:
         for n, question in enumerate(questions)
     ]
     assert "앞 다섯 범주 5.7%포인트(50문항), 여섯째 범주 -입니다" in summary_of(questions, records, repeats=3)
+
+
+@pytest.mark.parametrize(
+    ("right_of_50", "right_of_10", "expected"),
+    [
+        (50, 10, "앞 다섯 범주 92.9 ~ 100.0%, 여섯째 범주 72.2 ~ 100.0%입니다"),
+        (40, 8, "앞 다섯 범주 67.0 ~ 88.8%, 여섯째 범주 49.0 ~ 94.3%입니다"),
+        (0, 0, "앞 다섯 범주 0.0 ~ 7.1%, 여섯째 범주 0.0 ~ 27.8%입니다"),
+    ],
+)
+def test_interval_has_a_width_even_when_every_answer_is_right(
+    right_of_50: int, right_of_10: int, expected: str
+) -> None:
+    """기대하는 값은 Wilson의 식을 따로 셈한 것이다. 세 번씩 돌려도 n은 50과 10이다."""
+    records = [
+        record_of(question, repeat, rows=[[7 if n < right_of_50 else 8]])
+        for repeat in (1, 2, 3)
+        for n, question in enumerate(FIRST_FIVE)
+    ]
+    records += [
+        record_of(question, repeat, status="out_of_scope" if n < right_of_10 else "no_match")
+        for repeat in (1, 2, 3)
+        for n, question in enumerate(SIXTH)
+    ]
+    assert f"95% 구간은 {expected}" in summary_of([*FIRST_FIVE, *SIXTH], records, repeats=3)
+
+
+def test_interval_of_all_wrong_answers_starts_at_zero() -> None:
+    """21문항을 모두 틀리면 아래 끝이 셈의 오차로 0보다 조금 작게 나온다. -0.0으로 적지 않는다."""
+    questions = FIRST_FIVE[:21]
+    text = summary_of(questions, [record_of(question, rows=[[8]]) for question in questions])
+    assert "95% 구간은 앞 다섯 범주 0.0 ~ 15.5%, 여섯째 범주 -입니다" in text
 
 
 def test_grounding_is_counted_among_answered_only() -> None:
@@ -269,7 +322,8 @@ def test_conditions_are_written_at_the_top() -> None:
         "- 시스템 프롬프트: 판 1 (해시 eeeeeeeeeeee)",
         "- SQL 도구의 제한: 5초, 50행, 질문 하나에 6번",
         "- 데이터: 서울 25개 구, 계약월 2020-01 ~ 2026-10, 2026-12-19에 받음",
-        f"- 커밋: {'c' * 40}, {'d' * 40}(커밋하지 않은 변경 있음)",
+        f"- 실행한 커밋: {'c' * 40}, {'d' * 40}(커밋하지 않은 변경 있음)",
+        f"- 채점한 커밋: {'b' * 40}",
         "- 판: python 3.13.1, langgraph 1.3.5, PostgreSQL 18.7",
         "모두 끝난 실행입니다.",
     ):
@@ -299,7 +353,8 @@ def test_run_that_stopped_before_any_try_tells_why() -> None:
     text = summary_of([a, b], records)
     for line in (
         "- 문항을 시작한 때: 처음 2026-12-22 20:05, 마지막 2026-12-22 20:09",
-        f"- 커밋: {'c' * 40}, {'d' * 40}",
+        f"- 실행한 커밋: {'c' * 40}, {'d' * 40}",
+        f"- 채점한 커밋: {'b' * 40}",
         "**채점한 실행이 없습니다. 기록 2줄은 모두 실행을 멈춘 일에 걸려 시도로 세지 않습니다.**",
         "실행 전체를 멈춘 일이 2번 있었습니다.",
         *(f"- {why}" for why in whys),
@@ -328,28 +383,30 @@ def test_estimate_is_the_mean_times_the_number_of_runs() -> None:
 def test_decided_pass_marks() -> None:
     """결정 8. 결과를 본 뒤에는 고치지 않는다."""
     assert (PASS_REPEATS, PASS_CORRECT, PASS_STATUS, PASS_BROKEN) == (3, 0.80, 0.80, 0.05)
-
-
-FIRST_FIVE = [make_question(f"A{n:02d}") for n in range(1, 51)]
-SIXTH = [make_question(f"F{n:02d}", (), (), sql=None, status=Status.OUT_OF_SCOPE) for n in range(1, 11)]
+    assert PASS_MODEL == "claude-opus-5-6"
+    assert [kind.value for kind in BROKEN] == ["truncated", "bad_format", "schema_failed", "other_stop", "call_limit"]
 
 
 def full_test(
-    wrong: int = 0, wrong_status: int = 0, broken: Sequence[str] = (), errors: int = 0
+    wrong: int = 0, wrong_status: int = 0, broken: Sequence[str] = (), errors: int = 0, lost_status: int = 0
 ) -> list[dict[str, Any]]:
-    """시험 180번의 기록. 앞 다섯 범주에서 앞에서부터 broken, errors, wrong 순서로 틀리게 한다."""
+    """시험 180번의 기록. 앞 다섯 범주에서 앞에서부터 broken, errors, wrong 순서로 틀리게 한다.
+
+    errors와 lost_status(여섯째 범주)는 다시 돌려도 오류로 끝난 실행이다.
+    """
     plan: list[dict[str, Any]] = [{"outcome": kind} for kind in broken]
     plan += [{"outcome": "error"}] * errors + [{"rows": [[8]]}] * wrong
     runs = [(question, repeat) for repeat in (1, 2, 3) for question in FIRST_FIVE]
     records = [record_of(q, r, **(plan[n] if n < len(plan) else {})) for n, (q, r) in enumerate(runs)]
+    plan = [{"outcome": "error"}] * lost_status + [{"status": "no_match"}] * wrong_status
     status = [(question, repeat) for repeat in (1, 2, 3) for question in SIXTH]
     return records + [
-        record_of(q, r, status="no_match" if n < wrong_status else "out_of_scope") for n, (q, r) in enumerate(status)
+        record_of(q, r, **(plan[n] if n < len(plan) else {"status": "out_of_scope"})) for n, (q, r) in enumerate(status)
     ]
 
 
-def verdicts(records: list[dict[str, Any]]) -> list[tuple[str, str]]:
-    return [(row[2], row[3]) for row in pass_rows(graded_of([*FIRST_FIVE, *SIXTH], 3, records))]
+def judged(records: list[dict[str, Any]]) -> list[list[object]]:
+    return pass_rows(graded_of([*FIRST_FIVE, *SIXTH], 3, records))
 
 
 @pytest.mark.parametrize(
@@ -370,27 +427,117 @@ def verdicts(records: list[dict[str, Any]]) -> list[tuple[str, str]]:
         ),
         # 거절은 틀린 답이지만 ③의 합에는 들지 않는다. 다시 돌려도 오류인 것은 분모에서 빠진다.
         (
-            {"broken": ["refusal"] * 10, "errors": 10},
-            [("130/140 (92.9%)", "통과"), ("30/30 (100.0%)", "통과"), ("0/170 (0.0%)", "통과")],
+            {"broken": ["refusal"] * 10, "errors": 9},
+            [("131/141 (92.9%)", "통과"), ("30/30 (100.0%)", "통과"), ("0/171 (0.0%)", "통과")],
         ),
     ],
 )
 def test_pass_marks_at_their_edges(changes: dict[str, Any], expected: list[tuple[str, str]]) -> None:
-    assert verdicts(full_test(**changes)) == expected
+    rows = judged(full_test(**changes))
+    assert [(row[2], row[4]) for row in rows] == expected
+    if not changes.get("errors"):
+        assert [row[3] for row in rows] == [row[2] for row in rows]  # 빠진 실행이 없으면 두 값이 같다
+
+
+@pytest.mark.parametrize(
+    ("changes", "number", "expected"),
+    [
+        # ①: 빠진 실행을 틀린 것으로 넣어 120/150이면 통과, 119/150이면 보류다. 여섯째 범주에서 빠진 것은 들지 않는다.
+        ({"errors": 30, "lost_status": 5}, 0, ("120/120 (100.0%)", "120/150 (80.0%)", "통과")),
+        ({"errors": 31}, 0, ("119/119 (100.0%)", "119/150 (79.3%)", "판정 보류")),
+        # ②: 앞 다섯 범주에서 빠진 것은 여섯째 범주의 판정에 들지 않는다.
+        ({"errors": 31, "lost_status": 6}, 1, ("24/24 (100.0%)", "24/30 (80.0%)", "통과")),
+        ({"lost_status": 7}, 1, ("23/23 (100.0%)", "23/30 (76.7%)", "판정 보류")),
+        # ③: 두 곳에서 빠진 것을 모두 깨진 것으로 넣는다.
+        ({"errors": 5, "lost_status": 4}, 2, ("0/171 (0.0%)", "9/180 (5.0%)", "통과")),
+        ({"errors": 5, "lost_status": 5}, 2, ("0/170 (0.0%)", "10/180 (5.6%)", "판정 보류")),
+        ({"broken": ["truncated"] * 6, "errors": 4}, 2, ("6/176 (3.4%)", "10/180 (5.6%)", "판정 보류")),
+        # 빠진 것을 빼고도 못 미치면 보류가 아니라 못 미침이다.
+        ({"wrong": 30, "errors": 1}, 0, ("119/149 (79.9%)", "119/150 (79.3%)", "못 미침")),
+        ({"broken": ["truncated"] * 10, "errors": 1}, 2, ("10/179 (5.6%)", "11/180 (6.1%)", "못 미침")),
+        ({"lost_status": 30}, 1, ("0/0 (-)", "0/30 (0.0%)", "채점한 것이 없음")),
+    ],
+)
+def test_runs_left_out_as_errors_can_hold_the_verdict(
+    changes: dict[str, Any], number: int, expected: tuple[str, str, str]
+) -> None:
+    """2026-12-24에 정한 것 4. 빼면 통과인데 모두 틀린 것으로 넣으면 못 미치는 기준은 '판정 보류'다."""
+    assert tuple(judged(full_test(**changes))[number][2:]) == expected
 
 
 def test_nothing_to_grade_is_not_a_pass() -> None:
-    assert [row[3] for row in pass_rows([])] == ["채점한 것이 없음"] * 3
+    assert [row[-1] for row in pass_rows([])] == ["채점한 것이 없음"] * 3
+
+
+def test_pass_marks_are_not_applied_to_another_model() -> None:
+    """둘째 모델의 시험 실행은 판정하지 않는다(2026-12-24에 정한 것 6)."""
+    questions = [*FIRST_FIVE, *SIXTH]
+    text = summary_of(questions, full_test(wrong=100), set_name="test", repeats=3, model="claude-sonnet-5-6")
+    assert "통과 기준은 claude-opus-5-6의 실행에만 적용합니다. 이 실행은 판정하지 않습니다." in text
+    assert "못 미침" not in text and cells(text, "**앞 다섯 범주 합**") == ["50", "150", "33.3%", "0"]
 
 
 def test_verdict_comes_only_after_the_whole_test_set() -> None:
     questions, records = [*FIRST_FIVE, *SIXTH], full_test()
-    assert cells(summary_of(questions, records, set_name="test", repeats=3), "① 앞 다섯 범주의 정답률")[2] == "통과"
+    assert cells(summary_of(questions, records, set_name="test", repeats=3), "① 앞 다섯 범주의 정답률")[-1] == "통과"
     later = "시험 세트를 3회 모두 돌린 뒤에 판정합니다."
     assert later in summary_of(questions, records[:-1], set_name="test", repeats=3)
     once = [record for record in records if record["repeat"] == 1]
     assert later in summary_of(questions, once, set_name="test", repeats=1)
     assert "통과 기준" not in summary_of(questions, records, set_name="dev", repeats=3)
+
+
+# ---- 글자로 적은 숫자와 세부 원인
+
+
+def test_answers_that_only_wrote_numbers_as_text_are_counted_apart() -> None:
+    """틀린 답으로 세고, 몇 번이 그런지만 따로 적는다(2026-12-24에 정한 것 2)."""
+    questions = [make_question(i) for i in ("A01", "A02", "A03")]
+    records = [record_of(q, rows=[[value]]) for q, value in zip(questions, ("7", "8", 7), strict=True)]
+    text = summary_of(questions, records)
+    assert cells(text, "**앞 다섯 범주 합**")[:2] == ["1", "3"] and cells(text, "SQL 결과 틀림") == ["2"]
+    assert "글자로 적은 숫자를 숫자로 바꿔 읽으면 맞았을 답은 1번입니다." in text
+    assert [grade_line(item)["right_as_numbers"] for item in graded_of(questions, 1, records)] == [True, False, False]
+
+
+def write_causes(*entries: tuple[str, int, str]) -> None:
+    """손으로 붙인 세부 원인 파일을 쓴다: (문항 번호, 회차, 원인)."""
+    lines = [{"question_id": i, "repeat": n, "cause": cause, "why": "비밀 까닭"} for i, n, cause in entries]
+    path = causes_path("이름")
+    path.parent.mkdir()
+    path.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8")
+
+
+def test_causes_written_by_hand_join_the_tables() -> None:
+    a, b, right = make_question("A01"), make_question("B01"), make_question("D01")
+    records = [record_of(q, repeat, rows=[[8]]) for repeat in (1, 2) for q in (a, b)]
+    records += [record_of(right, repeat) for repeat in (1, 2)]
+    write_causes(("A01", 1, CAUSES[1]), ("B01", 1, CAUSES[1]), ("B01", 2, CAUSES[-1]))
+    text = summary_of([a, b, right], records, repeats=2)
+    table = text.split("### SQL 결과 틀림의 세부 원인")[1].split("\n## ")[0]
+    counts = dict(re.findall(r"^\| ([^|]+) \| (\d+) \|$", table, re.MULTILINE))
+    assert list(counts) == [*CAUSES, "아직 붙이지 않음"]
+    assert {name for name in counts if counts[name] != "0"} == {CAUSES[1], CAUSES[-1], "아직 붙이지 않음"}
+    assert (counts[CAUSES[1]], counts[CAUSES[-1]], counts["아직 붙이지 않음"]) == ("2", "1", "1")
+    first, second, _ = cells(text, "A01")
+    assert first == f"SQL 결과 틀림 ({CAUSES[1]}, 근거 다름, 남는 열 1)" and second.startswith("SQL 결과 틀림 (근거")
+    assert "비밀 까닭" not in text
+    graded = add_causes(graded_of([a, b], 2, records), causes_path("이름"))
+    assert [grade_line(item)["cause"] for item in graded] == [CAUSES[1], CAUSES[1], None, CAUSES[-1]]
+
+
+def test_cause_is_not_accepted_for_another_kind_of_failure() -> None:
+    question = make_question("A01")
+    write_causes(("A01", 1, CAUSES[0]))
+    assert f"SQL 결과 틀림 ({CAUSES[0]}" in summary_of([question], [record_of(question, rows=[[8]])])
+    with pytest.raises(EvaluateError, match="A01 1회차는 이번 채점에서 'SQL 결과 틀림'이 아닙니다"):
+        summary_of([question], [record_of(question, status="no_match")])
+
+
+def test_no_table_of_causes_when_no_sql_result_was_wrong() -> None:
+    question = make_question("A01")
+    assert "세부 원인" not in summary_of([question], [record_of(question)])
+    assert "세부 원인" not in summary_of([question], [record_of(question, status="no_match")])
 
 
 # ---- 올려도 되는 것만
@@ -415,6 +562,8 @@ def test_results_leave_out_the_question_the_gold_and_the_deals() -> None:
         "attempt": 1,
         "correct": True,
         "failure": None,
+        "cause": None,
+        "right_as_numbers": False,
         "matched": [1],
         "extra_columns": 0,
         "grounding": "mismatch",

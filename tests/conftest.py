@@ -32,6 +32,7 @@ from psycopg import sql
 
 from real_estate_qa_agent import db, records
 from real_estate_qa_agent.config import load_settings
+from real_estate_qa_agent.evaluate import causes
 from real_estate_qa_agent.regions import SEOUL_GU
 from real_estate_qa_agent.role import ensure_agent_role
 
@@ -87,6 +88,14 @@ def runs_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """실행 기록이 쓰이는 폴더를 테스트마다 빈 임시 폴더로 바꾼다. 실제 기록(쓴 돈의 근거)에 가짜가 섞이지 않게 한다."""
     folder = tmp_path / "runs"
     monkeypatch.setattr(records, "RUNS_DIR", folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def causes_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """손으로 붙인 세부 원인을 읽는 폴더도 임시 폴더로 바꾼다. 저장소의 results/에 있는 것이 섞이지 않게 한다."""
+    folder = tmp_path / "causes"
+    monkeypatch.setattr(causes, "CAUSES_DIR", folder)
     return folder
 
 
