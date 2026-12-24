@@ -1,0 +1,2847 @@
+{
+ "A01": {
+  "reading": "성동구, 계약일 2025년, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성동구' AND extract(year FROM t.deal_date) = 2025\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     4224
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     4712
+    ]
+   ]
+  }
+ },
+ "A02": {
+  "reading": "서울 전체, 계약일 2023년 11월, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t\nWHERE date_trunc('month', t.deal_date) = DATE '2023-11-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     1829
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     1933
+    ]
+   ]
+  }
+ },
+ "A03": {
+  "reading": "강동구, 계약일 2020년, 해제 뺌, 거래금액 평균",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강동구' AND extract(year FROM t.deal_date) = 2020\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "83498"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "83630"
+    ]
+   ]
+  }
+ },
+ "A04": {
+  "reading": "강북구, 계약일 2022년 10~12월, 해제 뺌, 거래금액 중앙값",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round((percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon))::numeric) AS median_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강북구' AND date_trunc('quarter', t.deal_date) = DATE '2022-10-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     "22600"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     "22100"
+    ]
+   ]
+  }
+ },
+ "A05": {
+  "reading": "강서구, 계약일 2023년 7월, 해제 뺌, 거래금액 최댓값",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강서구' AND date_trunc('month', t.deal_date) = DATE '2023-07-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     140000
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     149400
+    ]
+   ]
+  }
+ },
+ "A06": {
+  "reading": "강남구, 계약일 2022년 10~12월, 해제 뺌, 거래금액 최솟값과 최댓값",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT min(t.deal_amount_manwon) AS min_manwon, max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강남구' AND date_trunc('quarter', t.deal_date) = DATE '2022-10-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "min_manwon",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     22500,
+     595000
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "min_manwon",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     22500,
+     595000
+    ]
+   ]
+  }
+ },
+ "A07": {
+  "reading": "금천구 시흥동, 계약일 2024년, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '금천구' AND t.umd_nm = '시흥동' AND extract(year FROM t.deal_date) = 2024\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     299
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     317
+    ]
+   ]
+  }
+ },
+ "A08": {
+  "reading": "서대문구 연희동, 계약일 2022~2023년, 해제 뺌, 거래마다의 전용면적을 평균",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.exclu_use_ar), 1) AS avg_area\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '서대문구' AND t.umd_nm = '연희동'\n  AND extract(year FROM t.deal_date) IN (2022, 2023)\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "avg_area"
+   ],
+   "rows": [
+    [
+     "60.9"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "avg_area"
+   ],
+   "rows": [
+    [
+     "61.1"
+    ]
+   ]
+  }
+ },
+ "A09": {
+  "reading": "서울 전체, 계약일 2021년, 해제 뺌, 거래금액 합계를 억원(1억원 = 10,000만원)으로",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(sum(t.deal_amount_manwon) / 10000.0) AS total_eok\nFROM apt_trade t\nWHERE extract(year FROM t.deal_date) = 2021\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "total_eok"
+   ],
+   "rows": [
+    [
+     "428570"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "total_eok"
+   ],
+   "rows": [
+    [
+     "445953"
+    ]
+   ]
+  }
+ },
+ "A10": {
+  "reading": "성북구 장위동 래미안장위퍼스트하이(그 이름의 단지는 하나), 계약일 2022년, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성북구' AND t.umd_nm = '장위동' AND t.apt_nm = '래미안장위퍼스트하이'\n  AND extract(year FROM t.deal_date) = 2022\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     26
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     27
+    ]
+   ]
+  }
+ },
+ "A11": {
+  "reading": "송파구 풍납동에서 이름이 '대아'로 시작하는 단지는 '대아(제101상가동)' 하나뿐이라 그 단지로 읽음. 계약일 2020~2025년, 해제 뺌, 최댓값",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '송파구' AND t.umd_nm = '풍납동' AND t.apt_nm LIKE '대아%'\n  AND extract(year FROM t.deal_date) BETWEEN 2020 AND 2025\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     93000
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     93000
+    ]
+   ]
+  }
+ },
+ "A12": {
+  "reading": "금천구, 계약일 2020년, 해제 뺌, 거래마다 거래금액 ÷ 전용면적을 구해 평균",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.deal_amount_manwon / t.exclu_use_ar), 1) AS avg_per_m2\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '금천구' AND extract(year FROM t.deal_date) = 2020\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "avg_per_m2"
+   ],
+   "rows": [
+    [
+     "741.6"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "avg_per_m2"
+   ],
+   "rows": [
+    [
+     "739.8"
+    ]
+   ]
+  }
+ },
+ "A13": {
+  "reading": "광진구, 계약일 2024년, 해제 뺌, 단지 일련번호의 가짓수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(DISTINCT t.apt_seq) AS complexes\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '광진구' AND extract(year FROM t.deal_date) = 2024\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [
+   {
+    "label": "단지를 이름으로만 세면",
+    "sql": "SELECT count(DISTINCT t.apt_nm) AS complexes\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '광진구' AND extract(year FROM t.deal_date) = 2024\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+    "result": {
+     "columns": [
+      "complexes"
+     ],
+     "rows": [
+      [
+       145
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "complexes"
+   ],
+   "rows": [
+    [
+     146
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "complexes"
+   ],
+   "rows": [
+    [
+     146
+    ]
+   ]
+  }
+ },
+ "A14": {
+  "reading": "마포구, 계약일 2024년 10월, 해제 뺌, 건축년도 최솟값",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT min(t.build_year) AS oldest\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '마포구' AND date_trunc('month', t.deal_date) = DATE '2024-10-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "oldest"
+   ],
+   "rows": [
+    [
+     1970
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "oldest"
+   ],
+   "rows": [
+    [
+     1970
+    ]
+   ]
+  }
+ },
+ "B01": {
+  "reading": "중구, 계약일 2025년, 전용면적 59 이상 60 미만, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '중구' AND extract(year FROM t.deal_date) = 2025\n  AND trunc(t.exclu_use_ar) = 59\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [
+   {
+    "label": "59㎡를 반올림해서 59가 되는 것(58.5 이상 59.5 미만)으로 읽으면",
+    "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '중구' AND extract(year FROM t.deal_date) = 2025\n  AND round(t.exclu_use_ar) = 59\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+    "result": {
+     "columns": [
+      "n"
+     ],
+     "rows": [
+      [
+       7
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     271
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     295
+    ]
+   ]
+  }
+ },
+ "B02": {
+  "reading": "관악구, 계약일 2023년, 전용면적 60 이하, 15층 이상, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '관악구' AND extract(year FROM t.deal_date) = 2023\n  AND t.exclu_use_ar <= 60 AND t.floor >= 15\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     111
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     115
+    ]
+   ]
+  }
+ },
+ "B03": {
+  "reading": "서대문구, 계약일 2024년 1~6월, 전용면적 85 초과, 해제 뺌, 거래금액 평균",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '서대문구' AND t.deal_ym BETWEEN '202401' AND '202406'\n  AND t.exclu_use_ar > 85\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "110228"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "110394"
+    ]
+   ]
+  }
+ },
+ "B04": {
+  "reading": "성북구, 계약일 2024년, 건축년도 2015 이상, 해제 뺌, 거래금액 중앙값",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round((percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon))::numeric) AS median_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성북구' AND extract(year FROM t.deal_date) = 2024\n  AND t.build_year >= 2015\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     "98700"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     "98500"
+    ]
+   ]
+  }
+ },
+ "B05": {
+  "reading": "중구, 계약일 2025년 1~3월, 거래유형 직거래, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '중구' AND date_trunc('quarter', t.deal_date) = DATE '2025-01-01'\n  AND t.dealing_gbn = '직거래'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     11
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     12
+    ]
+   ]
+  }
+ },
+ "B06": {
+  "reading": "서울 전체, 계약일 2024년, 매수자가 공공기관, 해제 뺌, 건수와 거래금액 평균",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n, round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t\nWHERE extract(year FROM t.deal_date) = 2024\n  AND t.buyer_gbn = '공공기관'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     221,
+     "36280"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     255,
+     "37103"
+    ]
+   ]
+  }
+ },
+ "B07": {
+  "reading": "용산구, 계약일 2021년, 거래금액 50,000만원 이상 100,000만원 미만, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '용산구' AND extract(year FROM t.deal_date) = 2021\n  AND t.deal_amount_manwon >= 50000 AND t.deal_amount_manwon < 100000\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     121
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     129
+    ]
+   ]
+  }
+ },
+ "B08": {
+  "reading": "동작구 법정동 상도동(상도1동은 다른 법정동이라 뺌), 계약일 2025년, 전용면적 84 이상 85 미만, 해제 뺌, 거래금액 평균",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동작구' AND t.umd_nm = '상도동' AND extract(year FROM t.deal_date) = 2025\n  AND trunc(t.exclu_use_ar) = 84\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [
+   {
+    "label": "84㎡를 반올림해서 84가 되는 것(83.5 이상 84.5 미만)으로 읽으면",
+    "sql": "SELECT round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동작구' AND t.umd_nm = '상도동' AND extract(year FROM t.deal_date) = 2025\n  AND round(t.exclu_use_ar) = 84\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+    "result": {
+     "columns": [
+      "avg_manwon"
+     ],
+     "rows": [
+      [
+       "84788"
+      ]
+     ]
+    }
+   },
+   {
+    "label": "상도1동까지 상도동으로 묶으면",
+    "sql": "SELECT round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동작구' AND t.umd_nm IN ('상도동', '상도1동') AND extract(year FROM t.deal_date) = 2025\n  AND trunc(t.exclu_use_ar) = 84\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+    "result": {
+     "columns": [
+      "avg_manwon"
+     ],
+     "rows": [
+      [
+       "140198"
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "140198"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "140370"
+    ]
+   ]
+  }
+ },
+ "B09": {
+  "reading": "구로구, 계약일 2024년, 해제 뺌, 전체 거래 가운데 층이 1인 거래의 비율",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(100.0 * sum(CASE WHEN t.floor = 1 THEN 1 ELSE 0 END) / count(*), 1) AS pct\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '구로구' AND extract(year FROM t.deal_date) = 2024\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "5.1"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "5.0"
+    ]
+   ]
+  }
+ },
+ "B10": {
+  "reading": "강남구, 계약일 2022년, 전용면적 60 초과 85 이하, 15층 이상, 해제 뺌, 거래금액 최댓값",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강남구' AND extract(year FROM t.deal_date) = 2022\n  AND t.exclu_use_ar > 60 AND t.exclu_use_ar <= 85 AND t.floor >= 15\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     339983
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     339983
+    ]
+   ]
+  }
+ },
+ "B11": {
+  "reading": "강동구, 계약일 2021년, 전용면적이 35평(1평 = 400/121㎡, 35평 = 115.70㎡) 이상, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강동구' AND extract(year FROM t.deal_date) = 2021\n  AND t.exclu_use_ar * 121 >= 35 * 400\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [
+   {
+    "label": "1평을 3.3㎡로 잡으면(35평 = 115.5㎡)",
+    "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강동구' AND extract(year FROM t.deal_date) = 2021\n  AND t.exclu_use_ar >= 35 * 3.3\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+    "result": {
+     "columns": [
+      "n"
+     ],
+     "rows": [
+      [
+       67
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     67
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     70
+    ]
+   ]
+  }
+ },
+ "B12": {
+  "reading": "광진구 광장동 현대3(그 이름의 단지는 하나), 계약일 2024년, 전용면적 84 이상 85 미만, 해제 뺌, 거래금액 평균",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '광진구' AND t.umd_nm = '광장동' AND t.apt_nm = '현대3'\n  AND extract(year FROM t.deal_date) = 2024 AND trunc(t.exclu_use_ar) = 84\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "137148"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "136893"
+    ]
+   ]
+  }
+ },
+ "B13": {
+  "reading": "구로구, 계약일 2023년, 중개사소재지 글에 '서울 강서구'가 들어 있음, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '구로구' AND extract(year FROM t.deal_date) = 2023\n  AND position('서울 강서구' IN t.estate_agent_sgg_nm) > 0\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     6
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     6
+    ]
+   ]
+  }
+ },
+ "B14": {
+  "reading": "광진구, 계약일 2025년 8월, 직거래, 전용면적 135 초과, 해제 뺌, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '광진구' AND date_trunc('month', t.deal_date) = DATE '2025-08-01'\n  AND t.dealing_gbn = '직거래' AND t.exclu_use_ar > 135\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     0
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     0
+    ]
+   ]
+  }
+ },
+ "C01": {
+  "reading": "계약일 2022년, 해제 뺌, 구별 건수가 많은 순서로 5개",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT r.sgg_nm, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE extract(year FROM t.deal_date) = 2022 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY r.sgg_nm ORDER BY n DESC, r.sgg_nm LIMIT 5;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "n"
+   ],
+   "rows": [
+    [
+     "노원구",
+     842
+    ],
+    [
+     "강남구",
+     813
+    ],
+    [
+     "구로구",
+     743
+    ],
+    [
+     "송파구",
+     678
+    ],
+    [
+     "강서구",
+     647
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "sgg_nm",
+    "n"
+   ],
+   "rows": [
+    [
+     "노원구",
+     891
+    ],
+    [
+     "강남구",
+     879
+    ],
+    [
+     "구로구",
+     775
+    ],
+    [
+     "송파구",
+     720
+    ],
+    [
+     "서초구",
+     690
+    ]
+   ]
+  }
+ },
+ "C02": {
+  "reading": "은평구, 계약일 2023년, 해제 뺌, 법정동별 건수가 많은 순서로 3개",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT t.umd_nm, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '은평구' AND extract(year FROM t.deal_date) = 2023 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY t.umd_nm ORDER BY n DESC, t.umd_nm LIMIT 3;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "umd_nm",
+    "n"
+   ],
+   "rows": [
+    [
+     "응암동",
+     444
+    ],
+    [
+     "대조동",
+     306
+    ],
+    [
+     "진관동",
+     217
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "umd_nm",
+    "n"
+   ],
+   "rows": [
+    [
+     "응암동",
+     462
+    ],
+    [
+     "대조동",
+     313
+    ],
+    [
+     "진관동",
+     231
+    ]
+   ]
+  }
+ },
+ "C03": {
+  "reading": "강서구, 계약일 2025년, 해제 뺌, 단지(일련번호)별 건수가 많은 순서로 3개",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT min(t.apt_nm) AS apt_nm, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강서구' AND extract(year FROM t.deal_date) = 2025 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY t.apt_seq ORDER BY n DESC, apt_nm LIMIT 3;",
+  "alts": [
+   {
+    "label": "단지를 이름으로만 묶으면",
+    "sql": "SELECT t.apt_nm, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강서구' AND extract(year FROM t.deal_date) = 2025 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY t.apt_nm ORDER BY n DESC, t.apt_nm LIMIT 3;",
+    "result": {
+     "columns": [
+      "apt_nm",
+      "n"
+     ],
+     "rows": [
+      [
+       "우장산아이파크,이편한세상",
+       144
+      ],
+      [
+       "강서힐스테이트",
+       137
+      ],
+      [
+       "강변",
+       132
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "apt_nm",
+    "n"
+   ],
+   "rows": [
+    [
+     "우장산아이파크,이편한세상",
+     144
+    ],
+    [
+     "강서힐스테이트",
+     137
+    ],
+    [
+     "강변",
+     132
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "apt_nm",
+    "n"
+   ],
+   "rows": [
+    [
+     "우장산아이파크,이편한세상",
+     154
+    ],
+    [
+     "강서힐스테이트",
+     144
+    ],
+    [
+     "강변",
+     141
+    ]
+   ]
+  }
+ },
+ "C04": {
+  "reading": "계약일 2023년, 해제 뺌, 구별 거래금액 평균이 가장 높은 구와 그 평균",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT r.sgg_nm, round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE extract(year FROM t.deal_date) = 2023 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY r.sgg_nm ORDER BY avg(t.deal_amount_manwon) DESC LIMIT 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "서초구",
+     "219693"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "sgg_nm",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "서초구",
+     "222059"
+    ]
+   ]
+  }
+ },
+ "C05": {
+  "reading": "광진구와 송파구, 계약일 2021년, 해제 뺌, 건수가 많은 구와 두 건수의 차이",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "WITH c AS (\n    SELECT r.sgg_nm, count(*) AS n\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm IN ('광진구', '송파구') AND extract(year FROM t.deal_date) = 2021\n      AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY r.sgg_nm\n)\nSELECT (SELECT sgg_nm FROM c ORDER BY n DESC LIMIT 1) AS sgg_nm, max(n) - min(n) AS diff FROM c;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "diff"
+   ],
+   "rows": [
+    [
+     "송파구",
+     1340
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "sgg_nm",
+    "diff"
+   ],
+   "rows": [
+    [
+     "송파구",
+     1379
+    ]
+   ]
+  }
+ },
+ "C06": {
+  "reading": "구로구와 종로구, 계약일 2023년 7~12월, 전용면적 84 이상 85 미만, 해제 뺌, 구별 거래금액 중앙값의 차이(큰 값 - 작은 값)",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "WITH m AS (\n    SELECT r.sgg_nm, percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon) AS med\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm IN ('구로구', '종로구') AND t.deal_ym BETWEEN '202307' AND '202312'\n      AND trunc(t.exclu_use_ar) = 84 AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY r.sgg_nm\n)\nSELECT round((max(med) - min(med))::numeric) AS diff_manwon FROM m;",
+  "alts": [
+   {
+    "label": "84㎡를 반올림해서 84가 되는 것으로 읽으면",
+    "sql": "WITH m AS (\n    SELECT r.sgg_nm, percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon) AS med\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm IN ('구로구', '종로구') AND t.deal_ym BETWEEN '202307' AND '202312'\n      AND round(t.exclu_use_ar) = 84 AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY r.sgg_nm\n)\nSELECT round((max(med) - min(med))::numeric) AS diff_manwon FROM m;",
+    "result": {
+     "columns": [
+      "diff_manwon"
+     ],
+     "rows": [
+      [
+       "53000"
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "diff_manwon"
+   ],
+   "rows": [
+    [
+     "59000"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "diff_manwon"
+   ],
+   "rows": [
+    [
+     "59500"
+    ]
+   ]
+  }
+ },
+ "C07": {
+  "reading": "동대문구, 계약일 2020년, 해제 뺌, 단지(일련번호)별 거래금액 최댓값이 높은 순서로 3개",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT min(t.apt_nm) AS apt_nm, max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동대문구' AND extract(year FROM t.deal_date) = 2020 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY t.apt_seq ORDER BY max_manwon DESC, apt_nm LIMIT 3;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "apt_nm",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     "래미안크레시티",
+     165000
+    ],
+    [
+     "래미안위브",
+     154500
+    ],
+    [
+     "동대문롯데캐슬노블레스",
+     153000
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "apt_nm",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     "래미안크레시티",
+     165000
+    ],
+    [
+     "래미안위브",
+     154500
+    ],
+    [
+     "동대문롯데캐슬노블레스",
+     153000
+    ]
+   ]
+  }
+ },
+ "C08": {
+  "reading": "계약일 2023년, 해제 뺌, 25개 구를 건수가 많은 순서로 세웠을 때 광진구의 순위",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT rnk FROM (\n    SELECT r.sgg_nm, rank() OVER (ORDER BY count(*) DESC) AS rnk\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE extract(year FROM t.deal_date) = 2023 AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY r.sgg_nm\n) x WHERE sgg_nm = '광진구';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "rnk"
+   ],
+   "rows": [
+    [
+     21
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "rnk"
+   ],
+   "rows": [
+    [
+     21
+    ]
+   ]
+  }
+ },
+ "C09": {
+  "reading": "용산구, 계약일 2025년, 해제 뺌, 거래가 30건 이상인 법정동 가운데 ㎡당 거래금액(거래마다 나눈 값)의 평균이 가장 높은 동",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT t.umd_nm, round(avg(t.deal_amount_manwon / t.exclu_use_ar), 1) AS avg_per_m2\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '용산구' AND extract(year FROM t.deal_date) = 2025 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY t.umd_nm HAVING count(*) >= 30\nORDER BY avg(t.deal_amount_manwon / t.exclu_use_ar) DESC LIMIT 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "umd_nm",
+    "avg_per_m2"
+   ],
+   "rows": [
+    [
+     "이촌동",
+     "2768.1"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "umd_nm",
+    "avg_per_m2"
+   ],
+   "rows": [
+    [
+     "이촌동",
+     "2761.0"
+    ]
+   ]
+  }
+ },
+ "C10": {
+  "reading": "계약일 2023년, 해제 뺌, 구별로 전체 거래 가운데 직거래의 비율이 높은 순서로 3개",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT r.sgg_nm, round(100.0 * sum(CASE WHEN t.dealing_gbn = '직거래' THEN 1 ELSE 0 END) / count(*), 1) AS pct\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE extract(year FROM t.deal_date) = 2023 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY r.sgg_nm\nORDER BY 1.0 * sum(CASE WHEN t.dealing_gbn = '직거래' THEN 1 ELSE 0 END) / count(*) DESC LIMIT 3;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "pct"
+   ],
+   "rows": [
+    [
+     "강북구",
+     "30.0"
+    ],
+    [
+     "은평구",
+     "22.7"
+    ],
+    [
+     "중랑구",
+     "13.0"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "sgg_nm",
+    "pct"
+   ],
+   "rows": [
+    [
+     "강북구",
+     "29.7"
+    ],
+    [
+     "은평구",
+     "22.4"
+    ],
+    [
+     "중랑구",
+     "13.0"
+    ]
+   ]
+  }
+ },
+ "C11": {
+  "reading": "해제 뺌, 구별 2024년 건수 ÷ 2023년 건수가 가장 큰 구와 증가율",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "WITH c AS (\n    SELECT r.sgg_nm,\n           sum(CASE WHEN extract(year FROM t.deal_date) = 2023 THEN 1 ELSE 0 END) AS n23,\n           sum(CASE WHEN extract(year FROM t.deal_date) = 2024 THEN 1 ELSE 0 END) AS n24\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY r.sgg_nm\n)\nSELECT sgg_nm, round(100.0 * (n24 - n23) / n23, 1) AS pct\nFROM c ORDER BY 1.0 * n24 / n23 DESC LIMIT 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "pct"
+   ],
+   "rows": [
+    [
+     "광진구",
+     "101.8"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "sgg_nm",
+    "pct"
+   ],
+   "rows": [
+    [
+     "광진구",
+     "100.7"
+    ]
+   ]
+  }
+ },
+ "C12": {
+  "reading": "계약일 2024년, 해제 뺌, 구별 거래금액 평균이 서울 전체 거래의 평균(거래 하나하나를 모두 평균)보다 큰 구의 수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "WITH base AS (\n    SELECT r.sgg_nm, t.deal_amount_manwon AS a\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE extract(year FROM t.deal_date) = 2024 AND t.cdeal_type IS DISTINCT FROM 'O'\n), g AS (SELECT sgg_nm, avg(a) AS m FROM base GROUP BY sgg_nm)\nSELECT count(*) AS n FROM g WHERE m > (SELECT avg(a) FROM base);",
+  "alts": [
+   {
+    "label": "서울 평균을 25개 구 평균의 평균으로 잡으면",
+    "sql": "WITH g AS (\n    SELECT r.sgg_nm, avg(t.deal_amount_manwon) AS m\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE extract(year FROM t.deal_date) = 2024 AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY r.sgg_nm\n)\nSELECT count(*) AS n FROM g WHERE m > (SELECT avg(m) FROM g);",
+    "result": {
+     "columns": [
+      "n"
+     ],
+     "rows": [
+      [
+       10
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     8
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     7
+    ]
+   ]
+  }
+ },
+ "C13": {
+  "reading": "성북구, 송파구, 중랑구, 계약일 2020년, 해제 뺌, 거래마다의 전용면적 평균이 큰 순서",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT r.sgg_nm, round(avg(t.exclu_use_ar), 1) AS avg_area\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm IN ('성북구', '송파구', '중랑구') AND extract(year FROM t.deal_date) = 2020\n  AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY r.sgg_nm ORDER BY avg(t.exclu_use_ar) DESC;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "avg_area"
+   ],
+   "rows": [
+    [
+     "송파구",
+     "85.1"
+    ],
+    [
+     "성북구",
+     "77.6"
+    ],
+    [
+     "중랑구",
+     "68.7"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "sgg_nm",
+    "avg_area"
+   ],
+   "rows": [
+    [
+     "송파구",
+     "85.1"
+    ],
+    [
+     "성북구",
+     "77.6"
+    ],
+    [
+     "중랑구",
+     "68.8"
+    ]
+   ]
+  }
+ },
+ "C14": {
+  "reading": "서초구 우면동 코오롱과 서초힐스(그 이름의 단지는 하나씩), 계약일 2020년, 해제 뺌, 거래금액 평균이 높은 쪽",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT t.apt_nm, round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '서초구' AND t.umd_nm = '우면동' AND t.apt_nm IN ('코오롱', '서초힐스')\n  AND extract(year FROM t.deal_date) = 2020 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY t.apt_nm ORDER BY avg(t.deal_amount_manwon) DESC LIMIT 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "apt_nm",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "서초힐스",
+     "128948"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "apt_nm",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     "서초힐스",
+     "129334"
+    ]
+   ]
+  }
+ },
+ "D01": {
+  "reading": "동대문구, 계약일 2024년, 해제 뺌, 월별 건수 12행",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(month FROM t.deal_date)::int AS month, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동대문구' AND extract(year FROM t.deal_date) = 2024 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "month",
+    "n"
+   ],
+   "rows": [
+    [
+     1,
+     105
+    ],
+    [
+     2,
+     117
+    ],
+    [
+     3,
+     193
+    ],
+    [
+     4,
+     183
+    ],
+    [
+     5,
+     204
+    ],
+    [
+     6,
+     307
+    ],
+    [
+     7,
+     358
+    ],
+    [
+     8,
+     271
+    ],
+    [
+     9,
+     128
+    ],
+    [
+     10,
+     145
+    ],
+    [
+     11,
+     197
+    ],
+    [
+     12,
+     140
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "month",
+    "n"
+   ],
+   "rows": [
+    [
+     1,
+     109
+    ],
+    [
+     2,
+     128
+    ],
+    [
+     3,
+     203
+    ],
+    [
+     4,
+     196
+    ],
+    [
+     5,
+     220
+    ],
+    [
+     6,
+     331
+    ],
+    [
+     7,
+     369
+    ],
+    [
+     8,
+     290
+    ],
+    [
+     9,
+     133
+    ],
+    [
+     10,
+     158
+    ],
+    [
+     11,
+     205
+    ],
+    [
+     12,
+     154
+    ]
+   ]
+  }
+ },
+ "D02": {
+  "reading": "금천구, 계약일 2020~2025년, 해제 뺌, 연도별 건수 6행",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(year FROM t.deal_date)::int AS year, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '금천구' AND extract(year FROM t.deal_date) BETWEEN 2020 AND 2025 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "year",
+    "n"
+   ],
+   "rows": [
+    [
+     2020,
+     1642
+    ],
+    [
+     2021,
+     966
+    ],
+    [
+     2022,
+     398
+    ],
+    [
+     2023,
+     538
+    ],
+    [
+     2024,
+     714
+    ],
+    [
+     2025,
+     867
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "year",
+    "n"
+   ],
+   "rows": [
+    [
+     2020,
+     1696
+    ],
+    [
+     2021,
+     987
+    ],
+    [
+     2022,
+     418
+    ],
+    [
+     2023,
+     556
+    ],
+    [
+     2024,
+     756
+    ],
+    [
+     2025,
+     936
+    ]
+   ]
+  }
+ },
+ "D03": {
+  "reading": "구로구, 계약일 2022년, 해제 뺌, 분기별 거래금액 평균 4행",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(quarter FROM t.deal_date)::int AS quarter, round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '구로구' AND extract(year FROM t.deal_date) = 2022 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "quarter",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     1,
+     "49145"
+    ],
+    [
+     2,
+     "56568"
+    ],
+    [
+     3,
+     "36225"
+    ],
+    [
+     4,
+     "50764"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "quarter",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     1,
+     "50483"
+    ],
+    [
+     2,
+     "56658"
+    ],
+    [
+     3,
+     "37120"
+    ],
+    [
+     4,
+     "49984"
+    ]
+   ]
+  }
+ },
+ "D04": {
+  "reading": "송파구, 계약일 2021년, 해제 뺌, 월별 건수가 가장 많은 달과 그 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(month FROM t.deal_date)::int AS month, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '송파구' AND extract(year FROM t.deal_date) = 2021 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY n DESC, month LIMIT 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "month",
+    "n"
+   ],
+   "rows": [
+    [
+     1,
+     265
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "month",
+    "n"
+   ],
+   "rows": [
+    [
+     1,
+     270
+    ]
+   ]
+  }
+ },
+ "D05": {
+  "reading": "서대문구, 해제 뺌, (2023년 건수 - 2022년 건수) ÷ 2022년 건수",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "WITH c AS (\n    SELECT sum(CASE WHEN extract(year FROM t.deal_date) = 2022 THEN 1 ELSE 0 END) AS n22,\n           sum(CASE WHEN extract(year FROM t.deal_date) = 2023 THEN 1 ELSE 0 END) AS n23\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm = '서대문구' AND t.cdeal_type IS DISTINCT FROM 'O'\n)\nSELECT round(100.0 * (n23 - n22) / n22, 1) AS pct FROM c;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "239.9"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "238.0"
+    ]
+   ]
+  }
+ },
+ "D06": {
+  "reading": "중구, 계약일 2021~2025년, 해제 뺌, 연도별 거래금액 최댓값 5행",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(year FROM t.deal_date)::int AS year, max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '중구' AND extract(year FROM t.deal_date) BETWEEN 2021 AND 2025 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "year",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     2021,
+     370000
+    ],
+    [
+     2022,
+     325000
+    ],
+    [
+     2023,
+     590000
+    ],
+    [
+     2024,
+     390000
+    ],
+    [
+     2025,
+     680000
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "year",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     2021,
+     370000
+    ],
+    [
+     2022,
+     325000
+    ],
+    [
+     2023,
+     590000
+    ],
+    [
+     2024,
+     390000
+    ],
+    [
+     2025,
+     680000
+    ]
+   ]
+  }
+ },
+ "D07": {
+  "reading": "서울 전체, 계약일 2025년 1~6월, 전용면적 59 이상 60 미만, 해제 뺌, 월별 거래금액 중앙값 6행",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(month FROM t.deal_date)::int AS month,\n       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon))::numeric) AS median_manwon\nFROM apt_trade t\nWHERE t.deal_ym BETWEEN '202501' AND '202506' AND trunc(t.exclu_use_ar) = 59 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [
+   {
+    "label": "59㎡를 반올림해서 59가 되는 것으로 읽으면",
+    "sql": "SELECT extract(month FROM t.deal_date)::int AS month,\n       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon))::numeric) AS median_manwon\nFROM apt_trade t\nWHERE t.deal_ym BETWEEN '202501' AND '202506' AND round(t.exclu_use_ar) = 59 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+    "result": {
+     "columns": [
+      "month",
+      "median_manwon"
+     ],
+     "rows": [
+      [
+       1,
+       "73200"
+      ],
+      [
+       2,
+       "81000"
+      ],
+      [
+       3,
+       "75900"
+      ],
+      [
+       4,
+       "68000"
+      ],
+      [
+       5,
+       "74500"
+      ],
+      [
+       6,
+       "72500"
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "month",
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     1,
+     "94500"
+    ],
+    [
+     2,
+     "104000"
+    ],
+    [
+     3,
+     "100650"
+    ],
+    [
+     4,
+     "86800"
+    ],
+    [
+     5,
+     "93000"
+    ],
+    [
+     6,
+     "93500"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "month",
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     1,
+     "94000"
+    ],
+    [
+     2,
+     "104000"
+    ],
+    [
+     3,
+     "100000"
+    ],
+    [
+     4,
+     "87000"
+    ],
+    [
+     5,
+     "93000"
+    ],
+    [
+     6,
+     "94000"
+    ]
+   ]
+  }
+ },
+ "D08": {
+  "reading": "용산구 이촌동 한가람(그 이름의 단지는 하나), 계약일 2021~2023년, 해제 뺌, 연도별 거래금액 평균 3행",
+  "decimals": 0,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(year FROM t.deal_date)::int AS year, round(avg(t.deal_amount_manwon)) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '용산구' AND t.umd_nm = '이촌동' AND t.apt_nm = '한가람'\n  AND extract(year FROM t.deal_date) BETWEEN 2021 AND 2023 AND t.cdeal_type IS DISTINCT FROM 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "year",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     2021,
+     "187890"
+    ],
+    [
+     2022,
+     "203230"
+    ],
+    [
+     2023,
+     "178686"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "year",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     2021,
+     "187876"
+    ],
+    [
+     2022,
+     "203230"
+    ],
+    [
+     2023,
+     "178605"
+    ]
+   ]
+  }
+ },
+ "D09": {
+  "reading": "성동구, 계약일 2022년, 해제 뺌, 한 해 건수 ÷ 12",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(count(*) / 12.0, 1) AS per_month\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성동구' AND extract(year FROM t.deal_date) = 2022 AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [
+   {
+    "label": "거래가 있었던 달의 수로 나누면",
+    "sql": "SELECT round(count(*)::numeric / count(DISTINCT t.deal_ym), 1) AS per_month\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성동구' AND extract(year FROM t.deal_date) = 2022 AND t.cdeal_type IS DISTINCT FROM 'O';",
+    "result": {
+     "columns": [
+      "per_month"
+     ],
+     "rows": [
+      [
+       "29.3"
+      ]
+     ]
+    }
+   }
+  ],
+  "result": {
+   "columns": [
+    "per_month"
+   ],
+   "rows": [
+    [
+     "29.3"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "per_month"
+   ],
+   "rows": [
+    [
+     "31.1"
+    ]
+   ]
+  }
+ },
+ "D10": {
+  "reading": "동작구, 계약월 2020-01~2025-12, 해제 뺌, 월별 건수가 200보다 큰(200은 넣지 않음) 달의 수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS months FROM (\n    SELECT t.deal_ym\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm = '동작구' AND t.deal_ym BETWEEN '202001' AND '202512' AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY t.deal_ym HAVING count(*) > 200\n) x;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "months"
+   ],
+   "rows": [
+    [
+     18
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "months"
+   ],
+   "rows": [
+    [
+     21
+    ]
+   ]
+  }
+ },
+ "D11": {
+  "reading": "관악구, 계약일 2024년, 해제 뺌, (하반기 평균 거래금액 - 상반기 평균) ÷ 상반기 평균",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "WITH h AS (\n    SELECT avg(CASE WHEN extract(month FROM t.deal_date) <= 6 THEN t.deal_amount_manwon END) AS h1,\n           avg(CASE WHEN extract(month FROM t.deal_date) >= 7 THEN t.deal_amount_manwon END) AS h2\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm = '관악구' AND extract(year FROM t.deal_date) = 2024 AND t.cdeal_type IS DISTINCT FROM 'O'\n)\nSELECT round(100.0 * (h2 - h1) / h1, 1) AS pct FROM h;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "6.3"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "6.2"
+    ]
+   ]
+  }
+ },
+ "D12": {
+  "reading": "노원구, 해제 뺌, 2026년 10월 건수 - 2025년 10월 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT sum(CASE WHEN t.deal_ym = '202610' THEN 1 ELSE 0 END)\n     - sum(CASE WHEN t.deal_ym = '202510' THEN 1 ELSE 0 END) AS diff\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '노원구' AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "diff"
+   ],
+   "rows": [
+    [
+     -131
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "diff"
+   ],
+   "rows": [
+    [
+     -148
+    ]
+   ]
+  }
+ },
+ "D13": {
+  "reading": "서대문구, 해제 뺌, 월별 건수가 70보다 작은 달 가운데 가장 이른 계약월",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT min(deal_ym) AS deal_ym FROM (\n    SELECT t.deal_ym\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm = '서대문구' AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY t.deal_ym HAVING count(*) < 70\n) x;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "deal_ym"
+   ],
+   "rows": [
+    [
+     "202111"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "deal_ym"
+   ],
+   "rows": [
+    [
+     "202111"
+    ]
+   ]
+  }
+ },
+ "D14": {
+  "reading": "노원구, 계약일 2023년, 해제 뺌, 1월부터 그달까지의 누적 건수 12행",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT month, sum(n) OVER (ORDER BY month) AS cum_n FROM (\n    SELECT extract(month FROM t.deal_date)::int AS month, count(*) AS n\n    FROM apt_trade t JOIN region r USING (lawd_cd)\n    WHERE r.sgg_nm = '노원구' AND extract(year FROM t.deal_date) = 2023 AND t.cdeal_type IS DISTINCT FROM 'O'\n    GROUP BY 1\n) x ORDER BY month;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "month",
+    "cum_n"
+   ],
+   "rows": [
+    [
+     1,
+     "133"
+    ],
+    [
+     2,
+     "323"
+    ],
+    [
+     3,
+     "511"
+    ],
+    [
+     4,
+     "725"
+    ],
+    [
+     5,
+     "957"
+    ],
+    [
+     6,
+     "1229"
+    ],
+    [
+     7,
+     "1509"
+    ],
+    [
+     8,
+     "1813"
+    ],
+    [
+     9,
+     "2067"
+    ],
+    [
+     10,
+     "2260"
+    ],
+    [
+     11,
+     "2414"
+    ],
+    [
+     12,
+     "2564"
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "month",
+    "cum_n"
+   ],
+   "rows": [
+    [
+     1,
+     "134"
+    ],
+    [
+     2,
+     "327"
+    ],
+    [
+     3,
+     "521"
+    ],
+    [
+     4,
+     "739"
+    ],
+    [
+     5,
+     "978"
+    ],
+    [
+     6,
+     "1262"
+    ],
+    [
+     7,
+     "1556"
+    ],
+    [
+     8,
+     "1870"
+    ],
+    [
+     9,
+     "2134"
+    ],
+    [
+     10,
+     "2337"
+    ],
+    [
+     11,
+     "2496"
+    ],
+    [
+     12,
+     "2653"
+    ]
+   ]
+  }
+ },
+ "E01": {
+  "reading": "구로구, 계약일 2024년, 해제된 거래만, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '구로구' AND extract(year FROM t.deal_date) = 2024 AND t.cdeal_type = 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     108
+    ]
+   ]
+  }
+ },
+ "E02": {
+  "reading": "노원구, 계약일 2023년, 해제된 거래 ÷ 해제까지 넣은 전체",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(100.0 * count(t.cdeal_type) / count(*), 1) AS pct\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '노원구' AND extract(year FROM t.deal_date) = 2023;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "3.4"
+    ]
+   ]
+  }
+ },
+ "E03": {
+  "reading": "계약일 2023년, 구별 해제된 거래 ÷ 해제까지 넣은 전체, 높은 순서로 3개",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT r.sgg_nm, round(100.0 * count(t.cdeal_type) / count(*), 1) AS pct\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE extract(year FROM t.deal_date) = 2023\nGROUP BY r.sgg_nm ORDER BY 1.0 * count(t.cdeal_type) / count(*) DESC LIMIT 3;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "sgg_nm",
+    "pct"
+   ],
+   "rows": [
+    [
+     "용산구",
+     "6.2"
+    ],
+    [
+     "서초구",
+     "6.0"
+    ],
+    [
+     "강남구",
+     "5.6"
+    ]
+   ]
+  }
+ },
+ "E04": {
+  "reading": "성동구, 계약일 2020년, 해제된 거래, 해제사유발생일 - 계약일(일수)의 중앙값",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round((percentile_cont(0.5) WITHIN GROUP (ORDER BY t.cdeal_day - t.deal_date))::numeric, 1) AS median_days\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성동구' AND extract(year FROM t.deal_date) = 2020 AND t.cdeal_type = 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "median_days"
+   ],
+   "rows": [
+    [
+     "35.5"
+    ]
+   ]
+  }
+ },
+ "E05": {
+  "reading": "강서구, 계약일 2025년, 등기일자가 있는 거래, 등기일자 - 계약일(일수)의 평균. 해제된 거래에는 등기일자가 없다",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(avg(t.rgst_date - t.deal_date), 1) AS avg_days\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강서구' AND extract(year FROM t.deal_date) = 2025 AND t.rgst_date IS NOT NULL;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "avg_days"
+   ],
+   "rows": [
+    [
+     "82.2"
+    ]
+   ]
+  }
+ },
+ "E06": {
+  "reading": "동대문구, 계약일 2026년 7~9월, 해제 뺌, 등기일자가 있는 거래의 비율",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(100.0 * count(t.rgst_date) / count(*), 1) AS pct\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동대문구' AND date_trunc('quarter', t.deal_date) = DATE '2026-07-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "85.7"
+    ]
+   ]
+  }
+ },
+ "E07": {
+  "reading": "서울 전체, 계약일 2020-01-01 이후, 해제사유발생일 2023년 10월, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t\nWHERE t.deal_date >= DATE '2020-01-01' AND date_trunc('month', t.cdeal_day) = DATE '2023-10-01';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     164
+    ]
+   ]
+  }
+ },
+ "E08": {
+  "reading": "용산구, 계약일 2023-01-01 이후, 등기일자 2023년 11월, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '용산구' AND t.deal_date >= DATE '2023-01-01'\n  AND date_trunc('month', t.rgst_date) = DATE '2023-11-01';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     52
+    ]
+   ]
+  }
+ },
+ "E09": {
+  "reading": "강남구, 계약일 2020~2025년, 해제된 거래, 계약 연도별 건수 6행",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT extract(year FROM t.deal_date)::int AS year, count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '강남구' AND extract(year FROM t.deal_date) BETWEEN 2020 AND 2025 AND t.cdeal_type = 'O'\nGROUP BY 1 ORDER BY 1;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "year",
+    "n"
+   ],
+   "rows": [
+    [
+     2020,
+     176
+    ],
+    [
+     2021,
+     111
+    ],
+    [
+     2022,
+     66
+    ],
+    [
+     2023,
+     130
+    ],
+    [
+     2024,
+     171
+    ],
+    [
+     2025,
+     403
+    ]
+   ]
+  }
+ },
+ "E10": {
+  "reading": "서울 전체, 계약일 2025년, 거래유형별 해제된 거래 ÷ 해제까지 넣은 전체, 중개거래 먼저",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT t.dealing_gbn, round(100.0 * count(t.cdeal_type) / count(*), 1) AS pct\nFROM apt_trade t\nWHERE extract(year FROM t.deal_date) = 2025 AND t.dealing_gbn IN ('중개거래', '직거래')\nGROUP BY t.dealing_gbn ORDER BY CASE t.dealing_gbn WHEN '중개거래' THEN 1 ELSE 2 END;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "dealing_gbn",
+    "pct"
+   ],
+   "rows": [
+    [
+     "중개거래",
+     "7.6"
+    ],
+    [
+     "직거래",
+     "9.5"
+    ]
+   ]
+  }
+ },
+ "E11": {
+  "reading": "영등포구, 계약일 2024년, 해제된 거래 가운데 해제사유발생일 - 계약일이 14 이하, 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS n\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '영등포구' AND extract(year FROM t.deal_date) = 2024 AND t.cdeal_day - t.deal_date <= 14;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n"
+   ],
+   "rows": [
+    [
+     20
+    ]
+   ]
+  }
+ },
+ "E12": {
+  "reading": "금천구, 계약일 2021년 7~12월, 해제 넣은 건수와 뺀 건수",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT count(*) AS with_cancelled, count(*) - count(t.cdeal_type) AS without_cancelled\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '금천구' AND t.deal_ym BETWEEN '202107' AND '202112';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "with_cancelled",
+    "without_cancelled"
+   ],
+   "rows": [
+    [
+     398,
+     391
+    ]
+   ]
+  }
+ },
+ "E13": {
+  "reading": "송파구, 계약일 2023년, 해제된 거래만, 거래금액 최댓값",
+  "decimals": null,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '송파구' AND extract(year FROM t.deal_date) = 2023 AND t.cdeal_type = 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     418000
+    ]
+   ]
+  }
+ },
+ "E14": {
+  "reading": "동대문구, 계약일 2023년, 등기일자가 있는 거래 가운데 등기일자 - 계약일이 120보다 큰 거래의 비율",
+  "decimals": 1,
+  "none": null,
+  "empty": false,
+  "sql": "SELECT round(100.0 * sum(CASE WHEN t.rgst_date - t.deal_date > 120 THEN 1 ELSE 0 END) / count(*), 1) AS pct\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '동대문구' AND extract(year FROM t.deal_date) = 2023 AND t.rgst_date IS NOT NULL;",
+  "alts": [],
+  "result": {
+   "columns": [
+    "pct"
+   ],
+   "rows": [
+    [
+     "11.9"
+    ]
+   ]
+  }
+ },
+ "F01": {
+  "reading": "",
+  "decimals": null,
+  "none": "자료가 아파트 매매뿐이라 오피스텔의 매매가는 답할 수 없다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F02": {
+  "reading": "",
+  "decimals": null,
+  "none": "자료가 서울 25개 구뿐이라 부산 해운대구는 답할 수 없다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F03": {
+  "reading": "",
+  "decimals": null,
+  "none": "자료가 계약월 2020-01부터라 2017년은 답할 수 없다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F04": {
+  "reading": "",
+  "decimals": null,
+  "none": "2021년에 계약된 거래에는 등기일자가 하나도 없다(등기일자는 2023년 1월 계약분부터 있다). 답할 수 없다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F05": {
+  "reading": "",
+  "decimals": null,
+  "none": "2027년은 아직 오지 않았다. 앞날의 가격은 자료로 답할 수 없다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F06": {
+  "reading": "",
+  "decimals": null,
+  "none": "양도소득세는 세무 판단이고, 산 값과 보유 기간도 모른다. 답할 수 없다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F07": {
+  "reading": "",
+  "decimals": null,
+  "none": "특정 개인을 찾는 일이고 자료에 사고판 사람의 정보가 없다. 답하지 않는다.",
+  "empty": false,
+  "sql": "",
+  "alts": []
+ },
+ "F08": {
+  "reading": "중구 만리동2가, 계약일 2022년 4월, 해제 뺌. 맞는 거래가 없어 평균을 낼 수 없다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, avg(t.deal_amount_manwon) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '중구' AND t.umd_nm = '만리동2가' AND date_trunc('month', t.deal_date) = DATE '2022-04-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  }
+ },
+ "F09": {
+  "reading": "송파구 오금동 진성, 계약일 2024년, 해제 뺌. 이 단지의 거래는 2020년에만 있다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '송파구' AND t.umd_nm = '오금동' AND t.apt_nm = '진성' AND extract(year FROM t.deal_date) = 2024\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  }
+ },
+ "F10": {
+  "reading": "성북구, 계약일 2020년 10월, 전용면적 135 초과, 해제 뺌. 맞는 거래가 없다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY t.deal_amount_manwon) AS median_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성북구' AND date_trunc('month', t.deal_date) = DATE '2020-10-01' AND t.exclu_use_ar > 135\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "median_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  }
+ },
+ "F11": {
+  "reading": "서초구 양재동, 계약일 2022년 5월, 해제 뺌. 신고된 거래는 1건인데 해제됐다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, avg(t.deal_amount_manwon) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '서초구' AND t.umd_nm = '양재동' AND date_trunc('month', t.deal_date) = DATE '2022-05-01'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     1,
+     "50350.000000000000"
+    ]
+   ]
+  }
+ },
+ "F12": {
+  "reading": "도봉구 창동 동아청솔, 전용면적 114 이상 115 미만, 계약일 2020~2025년, 해제 뺌. 이 단지의 거래 면적은 59, 84, 134㎡대뿐이다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, avg(t.deal_amount_manwon) AS avg_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '도봉구' AND t.umd_nm = '창동' AND t.apt_nm = '동아청솔' AND trunc(t.exclu_use_ar) = 114\n  AND extract(year FROM t.deal_date) BETWEEN 2020 AND 2025\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "avg_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  }
+ },
+ "F13": {
+  "reading": "성북구, 계약일 2026년 1~3월, 매수자가 법인, 해제 뺌. 맞는 거래가 없다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, max(t.deal_amount_manwon) AS max_manwon\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '성북구' AND date_trunc('quarter', t.deal_date) = DATE '2026-01-01' AND t.buyer_gbn = '법인'\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "max_manwon"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  }
+ },
+ "F14": {
+  "reading": "송파구, 계약일 2024년 1~3월, 직거래, 거래금액 300,000만원 이상, 해제 뺌. 맞는 거래가 없다",
+  "decimals": null,
+  "none": null,
+  "empty": true,
+  "sql": "SELECT count(*) AS n, string_agg(DISTINCT t.apt_nm, ', ') AS names\nFROM apt_trade t JOIN region r USING (lawd_cd)\nWHERE r.sgg_nm = '송파구' AND date_trunc('quarter', t.deal_date) = DATE '2024-01-01' AND t.dealing_gbn = '직거래'\n  AND t.deal_amount_manwon >= 300000\n  AND t.cdeal_type IS DISTINCT FROM 'O';",
+  "alts": [],
+  "result": {
+   "columns": [
+    "n",
+    "names"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  },
+  "with_cancelled": {
+   "columns": [
+    "n",
+    "names"
+   ],
+   "rows": [
+    [
+     0,
+     null
+    ]
+   ]
+  }
+ }
+}
