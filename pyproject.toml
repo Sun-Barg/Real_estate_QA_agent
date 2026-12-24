@@ -1,6 +1,6 @@
 [project]
 name = "real-estate-qa-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "국토교통부 아파트 매매 실거래가와 부동산 법령을 근거로 답하는 질의응답 에이전트(개인 과제)"
 readme = "README.md"
 license = "MIT"
