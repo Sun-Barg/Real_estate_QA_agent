@@ -1,0 +1,76 @@
+# 푸시할 때마다 테스트와 ruff 검사를 돌린다. Actions 화면의 'Run workflow'로 손으로도 돌릴 수 있다.
+#
+# - ubuntu: PostgreSQL을 띄워 DB 시험까지 돌린다. REQA_REQUIRE_DB=1이라 DB에 닿지 못하면 건너뛰지 않고 실패한다.
+#   ruff로 규칙(check)과 모양(format --check)도 본다. 규칙과 줄 길이는 pyproject.toml에 있다.
+# - windows: DB 없이 테스트를 돌린다. DB 시험은 건너뛴다. 유료 실행을 돌리는 PC와 같은 운영체제에서만 나는
+#   문제(경로, 파일 인코딩)를 보려는 것이다.
+#
+# DB 비밀번호는 실행할 때마다 난수로 만들어 .env에 쓴다. 이 파일에 값을 적지 않는다.
+# 모델 API와 공공데이터포털에는 요청하지 않는다(테스트가 실제 네트워크를 막는다). 인증키를 쓰지 않는다.
+# 액션은 커밋 해시로, uv는 판 번호로 고정했다. 옆에 적은 판은 2026-12-25에 확인한 것이다.
+name: 자동 검사
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    name: Ubuntu (DB 포함 pytest, ruff)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 저장소 받기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: uv 설치
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          enable-cache: false
+      - name: 의존성 설치(uv.lock과 다르면 멈춘다)
+        id: sync
+        run: uv sync --locked
+      - name: DB 비밀번호를 난수로 만들어 .env에 쓰기
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          printf 'POSTGRES_PASSWORD=%s\n' "$password" > .env
+      - name: PostgreSQL 띄우기
+        run: docker compose up -d --wait
+      - name: pytest(DB에 닿지 못하면 실패한다)
+        env:
+          REQA_REQUIRE_DB: "1"
+        run: uv run pytest
+      # 테스트가 실패해도 ruff의 결과를 함께 본다.
+      - name: ruff check
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run ruff check
+      - name: ruff format --check
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run ruff format --check
+
+  windows:
+    name: Windows (DB 없이 pytest)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: 저장소 받기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: uv 설치
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          enable-cache: false
+      - name: 의존성 설치(uv.lock과 다르면 멈춘다)
+        run: uv sync --locked
+      - name: pytest(DB 시험은 건너뛴다)
+        run: uv run pytest
