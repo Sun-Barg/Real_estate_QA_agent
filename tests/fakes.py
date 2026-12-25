@@ -96,7 +96,7 @@ def gateway_error(code: str, err_msg: str, auth_msg: str = "가짜 오류 설명
         f"  <returnAuthMsg>{escape(auth_msg)}</returnAuthMsg>\n"
         f"  <returnReasonCode>{escape(code)}</returnReasonCode>\n"
         "</cmmMsgHeader>\n</OpenAPI_ServiceResponse>\n"
-    ).encode("utf-8")
+    ).encode()
 
 
 FETCHED_AT = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)

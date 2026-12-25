@@ -70,10 +70,14 @@ def render_run(run: AgentRun, *, trace: bool = False, cost_usd: Decimal = Decima
         usage = run.usage
         lines += [
             "",
-            f"-- 모델 {run.model}, 프롬프트 판 {run.prompt_version}, 요청 {usage.requests}번, "
-            f"SQL {len(run.sql_results)}번, {run.elapsed_s:.1f}초",
-            f"-- 토큰: 입력 {usage.input_tokens}, 캐시에 씀 {usage.cache_creation_input_tokens}, "
-            f"캐시에서 읽음 {usage.cache_read_input_tokens}, 출력 {usage.output_tokens}. 비용 {cost_usd:.4f}달러",
+            (
+                f"-- 모델 {run.model}, 프롬프트 판 {run.prompt_version}, 요청 {usage.requests}번, "
+                f"SQL {len(run.sql_results)}번, {run.elapsed_s:.1f}초"
+            ),
+            (
+                f"-- 토큰: 입력 {usage.input_tokens}, 캐시에 씀 {usage.cache_creation_input_tokens}, "
+                f"캐시에서 읽음 {usage.cache_read_input_tokens}, 출력 {usage.output_tokens}. 비용 {cost_usd:.4f}달러"
+            ),
         ]
     return "\n".join(lines)
 

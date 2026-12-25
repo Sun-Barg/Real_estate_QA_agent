@@ -150,7 +150,12 @@ def test_building_the_model_sends_nothing() -> None:
 
 @pytest.mark.parametrize(
     ("status", "kind"),
-    [(400, "invalid_request_error"), (401, "authentication_error"), (403, "permission_error"), (404, "not_found_error")],
+    [
+        (400, "invalid_request_error"),
+        (401, "authentication_error"),
+        (403, "permission_error"),
+        (404, "not_found_error"),
+    ],
 )
 def test_errors_that_will_not_go_away_are_raised_without_retry(status: int, kind: str) -> None:
     api = FakeClaudeApi([error_reply(status, kind), answer_reply()])

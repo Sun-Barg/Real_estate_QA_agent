@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from typing import Any
 
@@ -103,7 +104,7 @@ def test_question_to_answer_through_the_real_stack(loaded: AgentDb) -> None:
     rest = [{name: value for name, value in body.items() if name != "messages"} for body in bodies]
     assert rest[0] == rest[1] == rest[2]
     # messages는 뒤에만 붙는다: 받은 응답 하나와 도구 결과 하나.
-    for earlier, later in zip(bodies, bodies[1:], strict=False):
+    for earlier, later in itertools.pairwise(bodies):
         assert later["messages"][: len(earlier["messages"])] == earlier["messages"]
         assert len(later["messages"]) == len(earlier["messages"]) + 2
 
@@ -133,7 +134,9 @@ def test_question_to_answer_through_the_real_stack(loaded: AgentDb) -> None:
 
 
 def test_a_write_requested_by_the_model_changes_nothing(loaded: AgentDb) -> None:
-    refusal_text = answer_json(status="out_of_scope", sql=None, columns=[], rows=[], answer_text="자료를 고치지 않습니다.")
+    refusal_text = answer_json(
+        status="out_of_scope", sql=None, columns=[], rows=[], answer_text="자료를 고치지 않습니다."
+    )
     api = FakeClaudeApi(
         [
             api_message([api_thinking(), api_tool_use("DELETE FROM apt_trade")], "tool_use"),

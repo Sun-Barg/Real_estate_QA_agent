@@ -290,7 +290,7 @@ def test_tool_needs_an_autocommit_connection(loaded: AgentDb) -> None:
         (1.5, 1.5),
         (float("nan"), "nan"),
         (Decimal("84.9800"), 84.98),
-        (Decimal("12000"), 12000),
+        (Decimal(12000), 12000),
         (Decimal("NaN"), "NaN"),
         (Decimal("1." + "0" * 300), 1),  # 소수 자리만 길고 값은 정수다
         (Decimal("9" * 200), int("9" * 200)),  # 칸의 상한과 같은 자릿수

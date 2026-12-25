@@ -53,7 +53,11 @@ def test_agent_account_uses_the_same_host_port_and_database() -> None:
         "password": FAKE_DB_PASSWORD,
         "connect_timeout": 5,
     }
-    assert settings.agent_db.connect_kwargs() == {**settings.db.connect_kwargs(), "user": "reader", "password": FAKE_AGENT_PASSWORD}
+    assert settings.agent_db.connect_kwargs() == {
+        **settings.db.connect_kwargs(),
+        "user": "reader",
+        "password": FAKE_AGENT_PASSWORD,
+    }
     assert (settings.service_key, settings.model_key) == (FAKE_KEY, FAKE_MODEL_KEY)
     assert settings.raw_dir == Path("somewhere/raw")
 

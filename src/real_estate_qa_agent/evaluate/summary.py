@@ -278,8 +278,10 @@ def _spending(graded: Sequence[Graded]) -> list[str]:
     return [
         *markdown_table(["실행 하나마다", "합", "평균", "중앙값", "최대"], rows),
         "",
-        f"첫 요청에서 이미 캐시를 읽은 실행은 {len(first_calls)}개 가운데 {hits}개입니다"
-        "(앞 문항이 쓴 5분 캐시가 이어진 것).",
+        (
+            f"첫 요청에서 이미 캐시를 읽은 실행은 {len(first_calls)}개 가운데 {hits}개입니다"
+            "(앞 문항이 쓴 5분 캐시가 이어진 것)."
+        ),
     ]
 
 
@@ -325,13 +327,17 @@ def _heading(
         "",
         f"- 만든 때: {now.astimezone(KST):%Y-%m-%d %H:%M} (한국 시간)",
         f"- 만든 명령: `python -m real_estate_qa_agent.evaluate grade {name}`",
-        f"- 세트: {same['set']}, {len(ids)}문항 × {same['repeats']}회 = {len(ids) * same['repeats']}번 "
-        f"(문항 파일의 해시 {same['questions_sha256'][:12]})",
+        (
+            f"- 세트: {same['set']}, {len(ids)}문항 × {same['repeats']}회 = {len(ids) * same['repeats']}번 "
+            f"(문항 파일의 해시 {same['questions_sha256'][:12]})"
+        ),
         f"- 문항을 시작한 때: 처음 {started[0]:%Y-%m-%d %H:%M}, 마지막 {started[-1]:%Y-%m-%d %H:%M}",
         f"- 모델: {same['model']}, effort {same['effort']}, max_tokens {same['max_tokens']:,}",
         f"- 시스템 프롬프트: 판 {same['prompt_version']} (해시 {same['prompt_sha256'][:12]})",
-        f"- SQL 도구의 제한: {limits['statement_timeout_ms'] / 1000:g}초, {limits['max_rows']}행, "
-        f"질문 하나에 {limits['max_calls']}번",
+        (
+            f"- SQL 도구의 제한: {limits['statement_timeout_ms'] / 1000:g}초, {limits['max_rows']}행, "
+            f"질문 하나에 {limits['max_calls']}번"
+        ),
         f"- 데이터: {scope.REGION_LABEL}, 계약월 {scope.FIRST_MONTH} ~ {scope.LAST_MONTH}, {scope.FETCHED_ON}에 받음",
         f"- 실행한 커밋: {', '.join(commits)}",
         f"- 채점한 커밋: {_commit(*graded_at)}",
@@ -346,8 +352,10 @@ def _spent_and_halts(records: Sequence[Record]) -> list[str]:
     spent = sum((Decimal(str(record["cost_usd"])) for record in records), Decimal(0))
     halts = [record["halt"]["why"] for record in records if record["halt"]]
     lines = [
-        f"이 실행에 쓴 돈은 모두 {spent:.4f}달러입니다"
-        "(시도로 세지 않은 것까지). 응답의 토큰 수에 가격표를 곱한 값이고 청구서가 아닙니다.",
+        (
+            f"이 실행에 쓴 돈은 모두 {spent:.4f}달러입니다"
+            "(시도로 세지 않은 것까지). 응답의 토큰 수에 가격표를 곱한 값이고 청구서가 아닙니다."
+        ),
     ]
     if halts:
         lines += ["", f"실행 전체를 멈춘 일이 {len(halts)}번 있었습니다.", "", *(f"- {why}" for why in halts)]
@@ -386,11 +394,15 @@ def build_summary(
     lines += markdown_table(["범주", "맞음", "채점한 실행", "정답률", "오류로 뺀 실행"], _score_rows(graded))
     lines += [
         "",
-        f"표준오차는 앞 다섯 범주 {_standard_error(first_five)}, 여섯째 범주 {_standard_error(sixth)}입니다. "
-        "√(p(1-p)/n)로 어림했고 n은 문항 수입니다. 정답률이 0%나 100%에 가까우면 이 어림은 너무 작게 나옵니다.",
+        (
+            f"표준오차는 앞 다섯 범주 {_standard_error(first_five)}, 여섯째 범주 {_standard_error(sixth)}입니다. "
+            "√(p(1-p)/n)로 어림했고 n은 문항 수입니다. 정답률이 0%나 100%에 가까우면 이 어림은 너무 작게 나옵니다."
+        ),
         "",
-        f"95% 구간은 앞 다섯 범주 {_interval(first_five)}, 여섯째 범주 {_interval(sixth)}입니다"
-        "(Wilson의 방법, n은 문항 수).",
+        (
+            f"95% 구간은 앞 다섯 범주 {_interval(first_five)}, 여섯째 범주 {_interval(sixth)}입니다"
+            "(Wilson의 방법, n은 문항 수)."
+        ),
     ]
     if set_name == "test":
         lines += ["", "## 통과 기준", ""]
@@ -401,8 +413,10 @@ def build_summary(
             lines += markdown_table(header, pass_rows(graded))
             lines += [
                 "",
-                "결과는 다시 돌려도 오류로 끝난 실행을 빼고 낸 값입니다. 그 실행을 모두 틀린 것(③에서는 깨진 것)으로 "
-                "넣었을 때 기준에 못 미치게 되면 '통과'가 아니라 '판정 보류'로 적습니다.",
+                (
+                    "결과는 다시 돌려도 오류로 끝난 실행을 빼고 낸 값입니다. 그 실행을 모두 틀린 것(③에서는 깨진 "
+                    "것)으로 넣었을 때 기준에 못 미치게 되면 '통과'가 아니라 '판정 보류'로 적습니다."
+                ),
             ]
         else:
             lines.append(f"시험 세트를 {PASS_REPEATS}회 모두 돌린 뒤에 판정합니다.")
@@ -412,8 +426,10 @@ def build_summary(
     as_numbers = sum(right_as_numbers(item.question, item.record, item.grade) for item in graded)
     lines += [
         "",
-        f"처음에 오류로 끝나 한 번 다시 돌린 실행은 {again}번, "
-        f"아직 다시 돌리지 않은 실행은 {len(failed_once)}번입니다.",
+        (
+            f"처음에 오류로 끝나 한 번 다시 돌린 실행은 {again}번, "
+            f"아직 다시 돌리지 않은 실행은 {len(failed_once)}번입니다."
+        ),
         "",
         f"글자로 적은 숫자를 숫자로 바꿔 읽으면 맞았을 답은 {as_numbers}번입니다. 위에서는 틀린 답으로 셌습니다.",
     ]
@@ -425,8 +441,10 @@ def build_summary(
         )
         lines += [
             "",
-            "채점 코드가 아니라 답의 SQL을 읽고 손으로 붙입니다(Claude가 먼저 붙이고 작성자가 모두 확인합니다). "
-            f"원인과 까닭은 results/v0.2/{name}_causes.jsonl에 적습니다.",
+            (
+                "채점 코드가 아니라 답의 SQL을 읽고 손으로 붙입니다(Claude가 먼저 붙이고 작성자가 모두 확인합니다). "
+                f"원인과 까닭은 results/v0.2/{name}_causes.jsonl에 적습니다."
+            ),
         ]
     lines += ["", "## 근거 일치", ""]
     lines += markdown_table(

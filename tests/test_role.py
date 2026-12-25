@@ -62,9 +62,7 @@ def test_password_is_stored_as_a_scram_verifier(agent_db: AgentDb) -> None:
     assert agent_db.password not in stored
 
 
-def test_password_is_sent_as_a_scram_verifier_not_as_text(
-    agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_password_is_sent_as_a_scram_verifier_not_as_text(agent_db: AgentDb, monkeypatch: pytest.MonkeyPatch) -> None:
     """서버로 가는 문장에 비밀번호가 그대로 실리지 않는다(서버 로그나 pg_stat_activity에 남지 않게).
 
     서버는 글자로 받은 비밀번호도 SCRAM 검증값으로 바꿔 저장하므로 저장된 값만 봐서는 가려지지 않는다.
@@ -123,9 +121,7 @@ def test_membership_in_another_role_is_noticed(agent_db: AgentDb) -> None:
     group = f"reqa_test_group_{uuid.uuid4().hex[:10]}"
     agent_db.owner.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(group)))
     try:
-        agent_db.owner.execute(
-            sql.SQL("GRANT {} TO {}").format(sql.Identifier(group), sql.Identifier(agent_db.user))
-        )
+        agent_db.owner.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(group), sql.Identifier(agent_db.user)))
         assert any(group in problem for problem in agent_role_problems(agent_db.agent))
     finally:
         drop_role(agent_db.owner, group)
@@ -148,7 +144,9 @@ def test_role_name_must_be_a_plain_identifier(agent_db: AgentDb, name: str) -> N
 def test_password_is_required(agent_db: AgentDb, password: str | None) -> None:
     with pytest.raises(AgentSetupError, match="REQA_AGENT_PASSWORD"):
         ensure_agent_role(agent_db.owner, "reqa_test_agent_never_made", password)
-    assert agent_db.owner.execute("SELECT 1 FROM pg_roles WHERE rolname = 'reqa_test_agent_never_made'").fetchone() is None
+    assert (
+        agent_db.owner.execute("SELECT 1 FROM pg_roles WHERE rolname = 'reqa_test_agent_never_made'").fetchone() is None
+    )
 
 
 def test_loader_account_cannot_be_the_agent(agent_db: AgentDb) -> None:

@@ -16,6 +16,7 @@ import math
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Self
 from urllib.parse import unquote
 
 import httpx
@@ -81,7 +82,7 @@ class RtmsClient:
         self._last_sent: float | None = None
         self.requests_sent = 0
 
-    def __enter__(self) -> RtmsClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc_info: object) -> None:

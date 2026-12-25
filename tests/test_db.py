@@ -106,10 +106,9 @@ def test_reloading_one_unit_leaves_others_alone(conn: psycopg.Connection) -> Non
         db.replace_unit(conn, *unit_with(key, items_for(key, n)))
     db.replace_unit(conn, *unit_with(A, items_for(A, 1)))  # A가 3건에서 1건으로 바뀌었다
 
-    per_unit = dict(
-        ((lawd, ym), n)
-        for lawd, ym, n in conn.execute("SELECT lawd_cd, deal_ym, count(*) FROM apt_trade GROUP BY 1, 2")
-    )
+    per_unit = {
+        (lawd, ym): n for lawd, ym, n in conn.execute("SELECT lawd_cd, deal_ym, count(*) FROM apt_trade GROUP BY 1, 2")
+    }
     assert per_unit == {("11110", "202407"): 1, ("11110", "202408"): 2, ("11680", "202407"): 4}
 
 
@@ -159,10 +158,8 @@ def test_mixed_units_are_refused(conn: psycopg.Connection) -> None:
 def test_second_loader_is_refused(conn: psycopg.Connection) -> None:
     other = psycopg.connect(**load_settings().db.connect_kwargs(), autocommit=True)
     try:
-        with db.loader_lock(other):
-            with pytest.raises(LoaderBusyError):
-                with db.loader_lock(conn):
-                    pass
+        with db.loader_lock(other), pytest.raises(LoaderBusyError), db.loader_lock(conn):
+            pass
         with db.loader_lock(conn):  # 앞의 적재가 끝나면 잡을 수 있다
             pass
     finally:

@@ -115,9 +115,8 @@ def test_load_reports_unknown_tags(tmp_path, db_conn: psycopg.Connection) -> Non
 def test_load_refuses_while_another_load_runs(tmp_path, db_conn: psycopg.Connection) -> None:
     other = psycopg.connect(**load_settings().db.connect_kwargs(), autocommit=True)
     try:
-        with db.loader_lock(other):
-            with pytest.raises(LoaderBusyError):
-                run_load(db_conn, RawCache(tmp_path), [UnitKey("11110", "202407")])
+        with db.loader_lock(other), pytest.raises(LoaderBusyError):
+            run_load(db_conn, RawCache(tmp_path), [UnitKey("11110", "202407")])
     finally:
         other.close()
 
@@ -135,11 +134,13 @@ def test_fetch_stops_at_limit_and_resumes(tmp_path, fake_time: FakeTime) -> None
         sent.append(request.url.params["DEAL_YMD"])
         return responses.pop(0)
 
-    with RtmsClient(
-        cache, FAKE_KEY, transport=httpx.MockTransport(handle), sleep=fake_time.sleep, clock=fake_time.clock
-    ) as client:
-        with pytest.raises(ApiLimitError):
-            run_fetch(client, units)
+    with (
+        RtmsClient(
+            cache, FAKE_KEY, transport=httpx.MockTransport(handle), sleep=fake_time.sleep, clock=fake_time.clock
+        ) as client,
+        pytest.raises(ApiLimitError),
+    ):
+        run_fetch(client, units)
     assert sent == ["202407", "202408"]
     assert cache.has(units[0]) and not cache.has(units[1])
 

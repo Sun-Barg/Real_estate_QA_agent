@@ -178,7 +178,7 @@ class Runner:
         started_at, clock = datetime.now(KST), time.perf_counter()
         try:
             run = self._agent.ask(job.question.question)
-        except BaseException as exc:  # 무엇으로 끊겨도 그때까지 쓴 돈을 먼저 적는다
+        except BaseException as exc:  # noqa: BLE001 - 무엇으로 끊겨도 그때까지 쓴 돈을 먼저 적는다
             broken = exc
         halt = self._halt(run, broken)
         record = {

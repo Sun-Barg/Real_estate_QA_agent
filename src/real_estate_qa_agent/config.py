@@ -16,7 +16,6 @@ from dotenv import dotenv_values, find_dotenv
 
 from .errors import IngestError
 
-
 # 에이전트가 SQL을 실행할 때 쓰는 읽기 전용 계정의 기본 이름(v0.2 결정 3).
 DEFAULT_AGENT_USER = "reqa_agent"
 

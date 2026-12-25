@@ -70,7 +70,9 @@ def test_valid_answer_is_parsed() -> None:
 
 
 def test_out_of_scope_answer_has_no_sql_and_no_table() -> None:
-    answer = parse_answer(answer_json(status="out_of_scope", sql=None, columns=[], rows=[], answer_text="전세는 없습니다."))
+    answer = parse_answer(
+        answer_json(status="out_of_scope", sql=None, columns=[], rows=[], answer_text="전세는 없습니다.")
+    )
     assert (answer.status, answer.sql, answer.columns, answer.rows) == (Status.OUT_OF_SCOPE, None, (), ())
 
 
@@ -100,7 +102,10 @@ def test_status_is_compared_without_regard_to_case() -> None:
         (answer_json(answer_text="   "), "answer_text가 비어 있습니다"),
         (answer_json(answer_text=None), "answer_text가 비어 있습니다"),
         ('{"status": "answered", "sql": null, "columns": ["n"], "rows": [[NaN]], "answer_text": "x"}', "1번째 행이"),
-        ('{"status": "answered", "sql": null, "columns": ["n"], "rows": [[Infinity]], "answer_text": "x"}', "1번째 행이"),
+        (
+            '{"status": "answered", "sql": null, "columns": ["n"], "rows": [[Infinity]], "answer_text": "x"}',
+            "1번째 행이",
+        ),
     ],
 )
 def test_malformed_answers_are_refused_with_the_reason(text: str, reason: str) -> None:
@@ -113,7 +118,12 @@ def test_footer_states_source_scope_and_the_notices() -> None:
     text = footer()
     for value in (scope.DATA_SOURCE, scope.REGION_LABEL, scope.FIRST_MONTH, scope.LAST_MONTH, scope.FETCHED_ON):
         assert value in text
-    for notice in ("관계없는 개인 과제", "틀릴 수 있습니다", "원문 자료를 직접 확인", "법률·세무 자문이나 투자 권유가 아닙니다"):
+    for notice in (
+        "관계없는 개인 과제",
+        "틀릴 수 있습니다",
+        "원문 자료를 직접 확인",
+        "법률·세무 자문이나 투자 권유가 아닙니다",
+    ):
         assert notice in text
 
 
@@ -130,7 +140,9 @@ def test_rendered_answer_has_label_table_sql_and_footer() -> None:
 
 
 def test_rendered_answer_without_table_or_sql_still_has_the_footer() -> None:
-    answer = parse_answer(answer_json(status="out_of_scope", sql=None, columns=[], rows=[], answer_text="전세는 없습니다."))
+    answer = parse_answer(
+        answer_json(status="out_of_scope", sql=None, columns=[], rows=[], answer_text="전세는 없습니다.")
+    )
     text = render_answer(answer)
     assert text.startswith("[범위 밖] 전세는 없습니다.")
     assert "|" not in text.split(footer())[0] and "SQL" not in text

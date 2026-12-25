@@ -97,10 +97,15 @@ def build_review(split: str, questions: Iterable[Question], tool: SqlTool, *, no
     lines = [
         f"# 검수: {SET_VERSION} {label} {len(questions)}문항",
         "",
-        f"- 만든 때: {now.astimezone(KST):%Y-%m-%d %H:%M} (한국 시간). `python -m real_estate_qa_agent.questions review`가 "
-        f"`questions/{SET_VERSION}/{split}.jsonl`과 DB에서 만들었다. 이 파일은 고치지 않는다.",
-        "- 볼 것: 질문이 한 가지로 읽히는지, 정답 SQL이 질문과 같은 뜻인지, 정답이 그럴듯한지. 고칠 것은 문항 번호와 "
-        "함께 스레드에 적는다. 질문 글은 말투만 고쳐도 된다.",
+        (
+            f"- 만든 때: {now.astimezone(KST):%Y-%m-%d %H:%M} (한국 시간). "
+            "`python -m real_estate_qa_agent.questions review`가 "
+            f"`questions/{SET_VERSION}/{split}.jsonl`과 DB에서 만들었다. 이 파일은 고치지 않는다."
+        ),
+        (
+            "- 볼 것: 질문이 한 가지로 읽히는지, 정답 SQL이 질문과 같은 뜻인지, 정답이 그럴듯한지. 고칠 것은 문항 "
+            "번호와 함께 스레드에 적는다. 질문 글은 말투만 고쳐도 된다."
+        ),
         "- 표의 '함정'은 틀이 잡으려는 실수를 그대로 저지른 SQL의 답이다. 정답과 달라야 한다.",
         "- 실수는 질문이 정한 자릿수로 반올림해 보였다. 파일에는 반올림하지 않은 값이 있다.",
     ]

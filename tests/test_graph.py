@@ -41,7 +41,7 @@ def agent_with(replies, *, limits: SqlLimits | None = None, results=()) -> tuple
 
 
 def test_one_sql_call_then_answer() -> None:
-    agent, model, tool = agent_with([ai_sql("SELECT count(*) FROM apt_trade_not_cancelled"), ai_answer()])
+    agent, _model, tool = agent_with([ai_sql("SELECT count(*) FROM apt_trade_not_cancelled"), ai_answer()])
     run = agent.ask(QUESTION)
 
     assert run.outcome is Outcome.ANSWER and run.detail == ""
@@ -63,7 +63,7 @@ def test_answer_without_any_sql() -> None:
 
 def test_tool_result_goes_back_as_json_with_the_call_id() -> None:
     result = SqlResult(query="q", columns=("n",), rows=((7,),))
-    agent, model, tool = agent_with([ai_sql("SELECT 7 AS n"), ai_answer()], results=[result])
+    agent, _model, _tool = agent_with([ai_sql("SELECT 7 AS n"), ai_answer()], results=[result])
     run = agent.ask(QUESTION)
     tool_message = run.messages[2]
     assert tool_message.tool_call_id == "toolu_fake_01" and tool_message.status == "success"
@@ -73,7 +73,7 @@ def test_tool_result_goes_back_as_json_with_the_call_id() -> None:
 
 def test_database_error_goes_back_as_an_error_result() -> None:
     failed = SqlResult(query="q", error='column "x" does not exist', sqlstate="42703")
-    agent, model, tool = agent_with([ai_sql("SELECT x"), ai_sql("SELECT 1"), ai_answer()], results=[failed])
+    agent, _model, _tool = agent_with([ai_sql("SELECT x"), ai_sql("SELECT 1"), ai_answer()], results=[failed])
     run = agent.ask(QUESTION)
     assert run.outcome is Outcome.ANSWER
     assert run.messages[2].status == "error"
@@ -86,7 +86,7 @@ def test_failed_calls_count_toward_the_limit() -> None:
     limits = SqlLimits(max_calls=2)
     failed = SqlResult(query="q", error='column "x" does not exist', sqlstate="42703")
     replies = [ai_sql("SELECT x"), ai_sql("SELECT y"), ai_sql("SELECT 1")]
-    agent, model, tool = agent_with(replies, limits=limits, results=[failed, failed])
+    agent, _model, tool = agent_with(replies, limits=limits, results=[failed, failed])
     run = agent.ask(QUESTION)
     assert run.outcome is Outcome.CALL_LIMIT
     assert tool.queries == ["SELECT x", "SELECT y"]  # 세 번째는 실행하지 않았다
@@ -95,7 +95,7 @@ def test_failed_calls_count_toward_the_limit() -> None:
 
 def test_history_only_grows_and_earlier_messages_are_untouched() -> None:
     replies = [ai_sql("SELECT 1"), ai_sql("SELECT 2"), ai_answer()]
-    agent, model, tool = agent_with(list(replies))
+    agent, model, _tool = agent_with(list(replies))
     agent.ask(QUESTION)
 
     assert len(model.calls) == 3
@@ -108,13 +108,11 @@ def test_history_only_grows_and_earlier_messages_are_untouched() -> None:
 
 
 def test_system_prompt_is_the_same_cached_block_in_every_request() -> None:
-    agent, model, tool = agent_with([ai_sql("SELECT 1"), ai_answer()])
+    agent, model, _tool = agent_with([ai_sql("SELECT 1"), ai_answer()])
     agent.ask(QUESTION)
     first, second = (call[0] for call in model.calls)
     assert isinstance(first, SystemMessage) and first is second
-    assert first.content == [
-        {"type": "text", "text": load_prompt().body, "cache_control": {"type": "ephemeral"}}
-    ]
+    assert first.content == [{"type": "text", "text": load_prompt().body, "cache_control": {"type": "ephemeral"}}]
     assert sum(isinstance(message, SystemMessage) for message in model.calls[1]) == 1
 
 
@@ -134,12 +132,12 @@ def test_calls_up_to_the_limit_run_and_the_next_one_does_not() -> None:
 
 def test_answer_on_the_last_allowed_call_is_still_an_answer() -> None:
     limits = SqlLimits(max_calls=2)
-    agent, model, tool = agent_with([ai_sql("SELECT 1"), ai_sql("SELECT 2"), ai_answer()], limits=limits)
+    agent, _model, _tool = agent_with([ai_sql("SELECT 1"), ai_sql("SELECT 2"), ai_answer()], limits=limits)
     assert agent.ask(QUESTION).outcome is Outcome.ANSWER
 
 
 def test_several_calls_in_one_response_run_in_order() -> None:
-    agent, model, tool = agent_with([ai_sql("SELECT 1", "SELECT 2", "SELECT 3"), ai_answer()])
+    agent, _model, tool = agent_with([ai_sql("SELECT 1", "SELECT 2", "SELECT 3"), ai_answer()])
     run = agent.ask(QUESTION)
     assert tool.queries == ["SELECT 1", "SELECT 2", "SELECT 3"]
     results = [message for message in run.messages if isinstance(message, ToolMessage)]
@@ -149,7 +147,7 @@ def test_several_calls_in_one_response_run_in_order() -> None:
 
 def test_response_that_would_pass_the_limit_runs_none_of_its_calls() -> None:
     limits = SqlLimits(max_calls=3)
-    agent, model, tool = agent_with([ai_sql("SELECT 1", "SELECT 2"), ai_sql("SELECT 3", "SELECT 4")], limits=limits)
+    agent, _model, tool = agent_with([ai_sql("SELECT 1", "SELECT 2"), ai_sql("SELECT 3", "SELECT 4")], limits=limits)
     run = agent.ask(QUESTION)
     assert run.outcome is Outcome.CALL_LIMIT
     assert tool.queries == ["SELECT 1", "SELECT 2"]  # 둘째 응답의 호출은 하나도 실행하지 않았다
@@ -177,7 +175,7 @@ def test_malformed_tool_call_is_not_run_but_counts() -> None:
         tool_calls=[{"name": "other_tool", "args": {"query": "SELECT 1"}, "id": "toolu_fake_02", "type": "tool_call"}],
         response_metadata={"stop_reason": "tool_use", "usage": fake_usage()},
     )
-    agent, model, tool = agent_with([wrong_args, wrong_name, ai_answer()], limits=SqlLimits(max_calls=2))
+    agent, _model, tool = agent_with([wrong_args, wrong_name, ai_answer()], limits=SqlLimits(max_calls=2))
     run = agent.ask(QUESTION)
     assert tool.queries == []
     assert run.outcome is Outcome.ANSWER
@@ -200,7 +198,7 @@ def test_malformed_tool_call_is_not_run_but_counts() -> None:
     ],
 )
 def test_runs_that_do_not_end_in_an_answer_are_classified(reply: AIMessage, outcome: Outcome, detail: str) -> None:
-    agent, model, tool = agent_with([reply])
+    agent, model, _tool = agent_with([reply])
     run = agent.ask(QUESTION)
     assert run.outcome is outcome and run.answer is None
     assert detail in run.detail
@@ -209,13 +207,13 @@ def test_runs_that_do_not_end_in_an_answer_are_classified(reply: AIMessage, outc
 
 def test_valid_json_is_not_read_as_an_answer_unless_the_turn_ended() -> None:
     """잘린 응답이 우연히 온전한 JSON이어도 답으로 읽지 않는다."""
-    agent, model, tool = agent_with([ai_text(ai_answer().content[-1]["text"], "max_tokens")])
+    agent, _model, _tool = agent_with([ai_text(ai_answer().content[-1]["text"], "max_tokens")])
     assert agent.ask(QUESTION).outcome is Outcome.TRUNCATED
 
 
 def test_api_failure_ends_the_run_as_an_error_and_keeps_what_was_spent() -> None:
     failure = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
-    agent, model, tool = agent_with([ai_sql("SELECT 1", usage=fake_usage(500, 40)), failure])
+    agent, _model, _tool = agent_with([ai_sql("SELECT 1", usage=fake_usage(500, 40)), failure])
     run = agent.ask(QUESTION)
     assert run.outcome is Outcome.ERROR and "APIConnectionError" in run.detail
     assert run.usage == Usage(requests=1, input_tokens=500, output_tokens=40)
@@ -224,7 +222,7 @@ def test_api_failure_ends_the_run_as_an_error_and_keeps_what_was_spent() -> None
 
 def test_api_failure_on_the_first_request() -> None:
     failure = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
-    agent, model, tool = agent_with([failure])
+    agent, _model, _tool = agent_with([failure])
     run = agent.ask(QUESTION)
     assert run.outcome is Outcome.ERROR
     assert (run.usage, run.model, run.stop_reason) == (Usage(), None, None)
@@ -232,7 +230,7 @@ def test_api_failure_on_the_first_request() -> None:
 
 
 def test_errors_that_are_not_api_failures_are_not_swallowed() -> None:
-    agent, model, tool = agent_with([RuntimeError("코드의 버그")])
+    agent, _model, _tool = agent_with([RuntimeError("코드의 버그")])
     with pytest.raises(RuntimeError, match="코드의 버그"):
         agent.ask(QUESTION)
 
@@ -243,7 +241,7 @@ def test_usage_is_summed_over_requests() -> None:
         ai_sql("SELECT 2", usage=fake_usage(60, 35, read=4000)),
         ai_text(ai_answer().content[-1]["text"], usage=fake_usage(90, 120, read=4000)),
     ]
-    agent, model, tool = agent_with(replies)
+    agent, _model, _tool = agent_with(replies)
     assert agent.ask(QUESTION).usage == Usage(
         requests=3,
         input_tokens=170,
@@ -254,7 +252,7 @@ def test_usage_is_summed_over_requests() -> None:
 
 
 def test_each_question_starts_from_nothing() -> None:
-    agent, model, tool = agent_with([ai_sql("SELECT 1"), ai_answer(), ai_answer()])
+    agent, model, _tool = agent_with([ai_sql("SELECT 1"), ai_answer(), ai_answer()])
     agent.ask("첫 질문")
     second = agent.ask("둘째 질문")
     assert [message.content for message in model.calls[2][1:]] == ["둘째 질문"]
@@ -279,7 +277,7 @@ def test_every_outcome_has_a_label() -> None:
 
 def longest_run(max_calls: int) -> tuple[Agent, FakeSqlTool]:
     """가장 긴 정상 흐름: 한도만큼 실행한 뒤 한 번 더 부르려다 멈춘다."""
-    agent, model, tool = agent_with(
+    agent, _model, tool = agent_with(
         [ai_sql(f"SELECT {n}") for n in range(max_calls + 1)], limits=SqlLimits(max_calls=max_calls)
     )
     return agent, tool
@@ -288,12 +286,12 @@ def longest_run(max_calls: int) -> tuple[Agent, FakeSqlTool]:
 @pytest.mark.parametrize("max_calls", [1, 3, 6])
 def test_step_limit_fits_the_longest_run_exactly(max_calls: int, monkeypatch: pytest.MonkeyPatch) -> None:
     assert recursion_limit(max_calls) == 2 * max_calls + 3
-    agent, tool = longest_run(max_calls)
+    agent, _tool = longest_run(max_calls)
     assert agent.ask(QUESTION).outcome is Outcome.CALL_LIMIT
 
     # 하나만 작아도 가장 긴 흐름이 끝나지 못한다. 그러니 이 상한에는 여유가 없고, 흐름이 한 단계라도 길어지면 걸린다.
     monkeypatch.setattr(graph, "recursion_limit", lambda calls: 2 * calls + 2)
-    agent, tool = longest_run(max_calls)
+    agent, _tool = longest_run(max_calls)
     with pytest.raises(GraphRecursionError):
         agent.ask(QUESTION)
 

@@ -213,9 +213,11 @@ def test_network_error_stops(tmp_path, fake_time: FakeTime) -> None:
     def fail(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"cannot reach {request.url}", request=request)
 
-    with RtmsClient(RawCache(tmp_path), FAKE_KEY, transport=httpx.MockTransport(fail)) as client:
-        with pytest.raises(ApiError) as caught:
-            client.fetch_unit(UNIT)
+    with (
+        RtmsClient(RawCache(tmp_path), FAKE_KEY, transport=httpx.MockTransport(fail)) as client,
+        pytest.raises(ApiError) as caught,
+    ):
+        client.fetch_unit(UNIT)
     assert caught.value.__suppress_context__  # 키가 든 원래 예외를 traceback에 잇지 않는다
     assert "FAKE" not in str(caught.value)
 
@@ -338,7 +340,10 @@ def test_limit_error_response_is_saved_with_status_headers_and_body(make_client,
     ("status", "body"),
     [
         (200, LIMIT_BODY),  # 관문 오류 모양
-        (200, make_page([], result_code="23", result_msg="LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR")),
+        (
+            200,
+            make_page([], result_code="23", result_msg="LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR"),
+        ),
         (403, gateway_error("30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")),
         (429, b"Too Many Requests"),  # XML이 아닌 본문
         (500, b"Internal Server Error"),
@@ -409,7 +414,9 @@ def test_nothing_is_saved_when_there_is_no_error_response(make_client, tmp_path)
     def fail(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("cannot reach", request=request)
 
-    with RtmsClient(RawCache(tmp_path / "raw"), FAKE_KEY, transport=httpx.MockTransport(fail)) as offline:
-        with pytest.raises(ApiError):
-            offline.fetch_unit(UnitKey("11110", "202408"))
+    with (
+        RtmsClient(RawCache(tmp_path / "raw"), FAKE_KEY, transport=httpx.MockTransport(fail)) as offline,
+        pytest.raises(ApiError),
+    ):
+        offline.fetch_unit(UnitKey("11110", "202408"))
     assert error_files(tmp_path) == []  # 응답을 받지 못했으면 남길 원문이 없다
