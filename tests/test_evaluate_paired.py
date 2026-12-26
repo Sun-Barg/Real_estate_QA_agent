@@ -11,6 +11,7 @@ import random
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,7 +19,7 @@ from fake_set import make_question
 from test_evaluate_summary import CONDITIONS, NOW, cells, graded_of, record_of
 
 from real_estate_qa_agent.answer import Status
-from real_estate_qa_agent.evaluate import paired
+from real_estate_qa_agent.evaluate import SETS, paired
 from real_estate_qa_agent.evaluate.paired import (
     Pair,
     bootstrap_interval,
@@ -27,11 +28,15 @@ from real_estate_qa_agent.evaluate.paired import (
     not_judged,
     pair_up,
     rate_gain,
+    rules_written,
     sign_test,
     verdict,
 )
 from real_estate_qa_agent.evaluate.summary import Graded
-from real_estate_qa_agent.questions.spec import Question
+from real_estate_qa_agent.prompt import available_versions
+from real_estate_qa_agent.questions import questions_dir, questions_path
+from real_estate_qa_agent.questions.draft import LIVE_ONLY, NO_SUCH_APT, OVER_FIFTY, RULE_MEANINGS, TIES, ZERO_TOTAL
+from real_estate_qa_agent.questions.spec import Question, load_questions
 
 # ---- 부호 검정
 
@@ -359,6 +364,131 @@ def test_verdict_names_the_better_prompt_when_the_sign_test_tells() -> None:
     assert "맞은 횟수가 달라진 문항이 없습니다." in build_comparison(
         ("판3", "판4"), sames, (base, base), graded_at=("b" * 40, False), now=NOW
     )
+
+
+# ---- 프롬프트에 적어 준 규칙을 묻는 문항과 나머지
+
+ASKED, REST = "적어 준 규칙을 묻는 문항", "나머지 문항"
+HEADING = "## 프롬프트에 적어 준 규칙을 묻는 문항과 나머지"
+
+
+def test_rules_written_between_two_versions_of_the_prompt() -> None:
+    """판 4에 적은 정답 규칙은 셋이다. 두 판 사이에 적은 것만 센다."""
+    three = (NO_SUCH_APT, TIES, OVER_FIFTY)
+    assert rules_written(3, 4) == rules_written(1, 4) == three
+    assert rules_written(3, 3) == rules_written(4, 4) == rules_written(1, 3) == rules_written(4, 5) == ()
+    assert set(paired.WRITTEN_RULES) <= set(available_versions())
+
+
+def test_rules_of_two_later_versions_add_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(paired, "WRITTEN_RULES", {5: ("다섯째",), 4: ("넷째", "또 넷째")})
+    assert rules_written(3, 5) == ("넷째", "또 넷째", "다섯째")
+    assert rules_written(4, 5) == ("다섯째",) and rules_written(3, 4) == ("넷째", "또 넷째")
+
+
+def test_written_rules_have_the_names_used_in_the_question_files() -> None:
+    """이름이 문항 파일의 것과 다르면 그 규칙을 묻는 문항이 조용히 '나머지'로 간다."""
+    version, split = SETS["dev"]
+    folder = Path(__file__).parents[1] / questions_dir(version)
+    in_the_file = {rule for question in load_questions(questions_path(folder, split)) for rule in question.rules}
+    for rule in rules_written(3, 4):
+        assert rule in RULE_MEANINGS and rule in in_the_file
+
+
+def split_runs(new_wins: Mapping[str, Sequence[bool | int | None]]) -> tuple[list[Graded], list[Graded], list[str]]:
+    """적어 준 규칙을 묻는 문항 둘(H01, H02)과 나머지 셋. H03은 적어 주지 않은 규칙을 묻는다. 기준 실행은 H를 모두 틀렸다."""
+    questions = [
+        make_question("G01", rules=(LIVE_ONLY,)),
+        make_question("H01", rules=(LIVE_ONLY, TIES)),
+        make_question("H02", (), (), sql=None, status=Status.NO_MATCH, rules=(NO_SUCH_APT,)),
+        make_question("H03", rules=(LIVE_ONLY, ZERO_TOTAL)),
+        make_question("K01"),
+    ]
+    base_wins = {"G01": (T, T, F), "H01": (F, F, F), "H02": (F, F, F), "H03": (F, F, F), "K01": (T, T, T)}
+
+    def run(wins: Mapping[str, Sequence[bool | int | None]]) -> list[Graded]:
+        """H02는 '해당 거래 없음'이 정답이고 틀린 답은 0건이라고 답한 것이다."""
+        graded = run_of([q for q in questions if q.id != "H02"], {i: w for i, w in wins.items() if i != "H02"})
+        records = []
+        for repeat, won in enumerate(wins["H02"], start=1):
+            if won is None:
+                records += [record_of(questions[2], repeat, attempt=n, error_status=500) for n in (1, 2)]
+            else:
+                records.append(record_of(questions[2], repeat, rows=[[0]], status="no_match" if won else "answered"))
+        return [*graded, *graded_of([questions[2]], 3, records)]
+
+    return run(base_wins), run({**base_wins, **new_wins}), [question.id for question in questions]
+
+
+def split_text(new_wins: Mapping[str, Sequence[bool | int | None]], *, prompts: tuple[int, int] = (3, 4)) -> str:
+    base, new, ids = split_runs(new_wins)
+    shas = {version: str(version) * 64 for version in prompts}
+    sames = tuple(same_of(question_ids=ids, prompt_version=version, prompt_sha256=shas[version]) for version in prompts)
+    return build_comparison(("앞", "뒤"), sames, (base, new), graded_at=("b" * 40, False), now=NOW)
+
+
+def test_questions_that_ask_the_written_rules_are_counted_apart() -> None:
+    """H01은 0번에서 3번으로, H02는 0번에서 2번으로 늘고, 나머지에서는 G01이 2번에서 1번으로 줄었다."""
+    text = split_text({"H01": (T, T, T), "H02": (T, F, T), "G01": (T, F, F)})
+    assert cells(text, ASKED) == ["2", "0.0%", "83.3%", "+83.3", "2", "0"]
+    assert cells(text, REST) == ["3", "55.6%", "44.4%", "-11.1", "0", "1"]
+    # 두 묶음을 더하면 견준 문항 모두다. 판정은 합친 것에서 하나다.
+    assert cells(text, "**전체**") == ["5", "33.3%", "60.0%", "+26.7", "2", "1"]
+    assert "**차이를 가리지 못했다.** 부호 검정의 p는 1.0000이고 0.05보다 작지 않습니다." in text.splitlines()
+
+
+def test_one_question_lost_among_the_others_undoes_the_verdict() -> None:
+    """평가 계획의 '판정을 읽는 법': 규칙을 적어 준 여섯 문항이 모두 늘어도, 규칙이 없는 한 문항이 줄면 가리지 못한다."""
+    questions = [*(make_question(f"H{n:02d}", rules=(TIES,)) for n in range(1, 7)), make_question("G01")]
+    ids = [question.id for question in questions]
+    base = run_of(questions, {question_id: (F, F, F) for question_id in ids} | {"G01": (T, T, T)})
+    won = {question_id: (T, T, T) for question_id in ids}
+    for wins, said in (
+        (won, "**고친 판이 더 많이 맞혔다.** 부호 검정의 p는 0.0312이고 0.05보다 작습니다."),
+        (won | {"G01": (T, T, F)}, "**차이를 가리지 못했다.** 부호 검정의 p는 0.1250이고 0.05보다 작지 않습니다."),
+    ):
+        sames = (same_of(question_ids=ids), same_of(question_ids=ids, **NEWER))
+        new = run_of(questions, wins)
+        text = build_comparison(("앞", "뒤"), sames, (base, new), graded_at=("b" * 40, False), now=NOW)
+        assert said in text.splitlines()
+        assert cells(text, ASKED)[-2:] == ["6", "0"]
+
+
+def test_the_two_groups_come_right_after_the_verdict_and_carry_none() -> None:
+    text = split_text({"H01": (T, T, T), "H02": (T, T, T)})
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings[:3] == ["## 판정", HEADING, "## 문항마다 맞은 횟수"]
+    section = text.split(HEADING)[1].split("\n## ")[0]
+    for said in ("고친 판", "가리지 못했다", "p는"):
+        assert said not in section
+    assert (
+        "적어 준 규칙은 새 실행의 프롬프트(판 4)에 있고 기준 실행의 프롬프트(판 3)에 없는 정답 규칙입니다"
+        "(없는 단지, 순위의 동률, 50행을 넘는 표). 두 묶음은 판정하지 않고 숫자만 적습니다."
+    ) in section.splitlines()
+
+
+def test_the_two_groups_are_shown_when_the_comparison_is_not_judged_too() -> None:
+    """둘째 모델의 두 실행에도 적는다. 판정의 글만 없다."""
+    base, new, ids = split_runs({"H01": (T, T, T)})
+    both = {"model": "claude-sonnet-5-6", "question_ids": ids}
+    sames = (same_of(**both), same_of(**both, **NEWER))
+    text = build_comparison(("앞", "뒤"), sames, (base, new), graded_at=("b" * 40, False), now=NOW)
+    assert "판정하지 않습니다." in text and "고친 판" not in text
+    assert cells(text, ASKED)[-2:] == ["1", "0"] and cells(text, REST)[-2:] == ["0", "0"]
+
+
+def test_group_without_a_question_left_is_shown_as_empty() -> None:
+    """적어 준 규칙을 묻는 문항이 모두 오류로 빠져도 절은 남는다. 없던 일처럼 사라지면 빠진 것을 알 수 없다."""
+    text = split_text({"H01": (T, None, T), "H02": (None, T, T)})
+    assert cells(text, ASKED) == ["0", "-", "-", "-", "0", "0"]
+    assert cells(text, REST) == ["3", "55.6%", "55.6%", "0.0", "0", "0"]
+    assert "견주지 않은 문항: H01, H02" in text.splitlines()
+
+
+def test_no_groups_when_nothing_was_written_or_nothing_asks_it() -> None:
+    assert HEADING in split_text({})
+    assert HEADING not in split_text({}, prompts=(2, 3))  # 두 판 사이에 적은 규칙이 없다
+    assert HEADING not in comparison(same_of(), same_of(**NEWER))  # 그 규칙을 묻는 문항이 없는 세트
 
 
 def test_comparison_with_nothing_to_compare_says_so() -> None:

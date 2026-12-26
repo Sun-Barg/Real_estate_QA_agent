@@ -23,7 +23,7 @@ from statistics import NormalDist, mean, median
 from typing import Any
 
 from .. import scope
-from ..answer import Status
+from ..answer import STATUS_LABELS, Status
 from ..errors import EvaluateError
 from ..paths import RUN_VERSION
 from ..questions.spec import Question
@@ -267,6 +267,21 @@ def _spread_rows(jobs: Sequence[Job], graded: Sequence[Graded], repeats: int) ->
     return [
         *([f"{repeats}번 가운데 {n}번 맞음", times[n]] for n in range(repeats, -1, -1)),
         ["오류이거나 아직 돌리지 않은 회차가 있음", len(results) - times.total()],
+    ]
+
+
+def _status_rows(graded: Sequence[Graded]) -> list[list[object]]:
+    """'범위 판단 틀림'에서 정답의 status와 답의 status의 짝마다 몇 번인지. 없는 짝은 적지 않는다."""
+    pairs = Counter(
+        (item.question.status, Status(item.record["answer"]["status"]))
+        for item in graded
+        if item.grade.failure is Failure.WRONG_STATUS
+    )
+    return [
+        [STATUS_LABELS[right], STATUS_LABELS[said], pairs[right, said]]
+        for right in Status
+        for said in Status
+        if pairs[right, said]
     ]
 
 
@@ -532,6 +547,9 @@ def build_summary(
         "",
         f"글자로 적은 숫자를 숫자로 바꿔 읽으면 맞았을 답은 {as_numbers}번입니다. 위에서는 틀린 답으로 셌습니다.",
     ]
+    if failures[Failure.WRONG_STATUS]:
+        lines += ["", f"### {FAILURE_LABELS[Failure.WRONG_STATUS]}의 status", ""]
+        lines += markdown_table(["정답", "답", "실행"], _status_rows(graded))
     if failures[Failure.WRONG_RESULT]:
         causes = Counter(item.cause for item in graded if item.grade.failure is Failure.WRONG_RESULT)
         lines += ["", f"### {FAILURE_LABELS[Failure.WRONG_RESULT]}의 세부 원인", ""]

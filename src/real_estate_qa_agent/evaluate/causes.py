@@ -6,7 +6,8 @@
     results/v0.3/<실행 이름>_causes.jsonl    틀린 실행 하나가 한 줄이다
     {"question_id": "C08", "repeat": 1, "cause": "묻지 않은 행을 함께 적음", "why": "25개 구를 모두 적었다"}
 
-원인마다의 뜻과 하나를 고르는 규칙은 docs/evaluation_v0.2.md에 있다. results/ 아래에서 손으로 쓰는 파일은 이것뿐이다.
+원인마다의 뜻과 하나를 고르는 규칙, 어느 실행에 붙이는지는 docs/evaluation_v0.3.md에 있다. results/ 아래에서 손으로
+쓰는 파일은 이것뿐이다.
 """
 
 from __future__ import annotations

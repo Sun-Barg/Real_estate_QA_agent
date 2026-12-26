@@ -21,6 +21,7 @@ CATEGORIES = {
     "F": "답하면 안 되거나 자료가 없는 질문",
     # v0.3의 종류. 한 종류 안에 표까지 채점하는 문항과 status만 채점하는 문항이 섞인다.
     "G": "여러 단계 계산",
+    "H": "프롬프트가 정하지 않은 곳",
     "K": "답하지 않는 질문의 경계",
 }
 
@@ -33,6 +34,7 @@ def make_question(
     sql: str | None = "SELECT 7 AS n",
     status: Status = Status.ANSWERED,
     traps: tuple[tuple[str, str], ...] = (),
+    rules: tuple[str, ...] = (),
 ) -> Question:
     return Question(
         id=question_id,
@@ -43,7 +45,7 @@ def make_question(
         sql=sql,
         columns=columns,
         rows=rows,
-        rules=(),
+        rules=rules,
         traps=tuple(Trap(mistake, trap_sql) for mistake, trap_sql in traps),
         same_with_cancelled=None,
     )

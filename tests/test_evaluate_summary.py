@@ -677,6 +677,45 @@ def test_place_of_the_causes_file_follows_the_version(monkeypatch: pytest.Monkey
     assert "원인과 까닭은 results/v9.9/이름_causes.jsonl에 적습니다." in text
 
 
+# ---- 어느 status를 어느 status로 답했는지
+
+
+def test_wrong_statuses_are_counted_by_the_two_statuses() -> None:
+    """status가 틀린 답은 정답의 status와 답의 status의 짝으로 나눠 센다. 표가 틀린 답과 잘린 답은 들지 않는다."""
+    answered = make_question("G01")
+    no_match = make_question("H01", (), (), sql=None, status=Status.NO_MATCH)
+    out = make_question("K01", (), (), sql=None, status=Status.OUT_OF_SCOPE)
+    records = [
+        record_of(answered, 1, rows=(), status="out_of_scope", sql=None),
+        record_of(answered, 2, rows=(), status="no_match"),
+        record_of(answered, 3, rows=[[8]]),
+        record_of(no_match, 1, rows=[[0]]),
+        record_of(no_match, 2, rows=[[0]]),
+        record_of(no_match, 3, status="no_match"),
+        record_of(out, 1, rows=[[1]]),
+        record_of(out, 2, status="no_match"),
+        record_of(out, 3, outcome="truncated"),
+    ]
+    text = summary_of([answered, no_match, out], records, repeats=3)
+    section = text.split("### 범위 판단 틀림의 status")[1].split("\n### ")[0].split("\n## ")[0]
+    assert [line for line in section.splitlines() if line.startswith("|")] == [
+        "| 정답 | 답 | 실행 |",
+        "| --- | --- | --- |",
+        "| 답함 | 해당 거래 없음 | 1 |",
+        "| 답함 | 범위 밖 | 1 |",
+        "| 해당 거래 없음 | 답함 | 2 |",
+        "| 범위 밖 | 답함 | 1 |",
+        "| 범위 밖 | 해당 거래 없음 | 1 |",
+    ]
+    assert cells(text, "범위 판단 틀림") == ["6"]  # 위의 합과 같다
+
+
+def test_no_table_of_statuses_when_every_status_was_right() -> None:
+    question = make_question("G01")
+    text = summary_of([question], [record_of(question, rows=[[8]])])
+    assert cells(text, "SQL 결과 틀림") == ["1"] and "범위 판단 틀림의 status" not in text
+
+
 # ---- 글자로 적은 숫자와 세부 원인
 
 

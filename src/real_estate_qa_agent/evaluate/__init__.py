@@ -1,8 +1,8 @@
 """질문 세트로 에이전트를 돌리고 채점한다(v0.2 결정 7~11, 2026-12-22와 2026-12-24에 정한 일곱 가지씩, v0.3 결정 4,
 5, 7, 9와 2026-12-26에 정한 것 둘).
 
-v0.2의 시험 세트를 돌리기 전에 굳힌 조건과 규칙은 docs/evaluation_v0.2.md에 있고, 그 규칙 그대로 채점하는 코드는 태그
-v0.2의 것이다. v0.3에서 고친 규칙은 docs/design_v0.3.md의 '채점 규칙'에 있다.
+시험 세트를 돌리기 전에 굳힌 조건과 규칙은 docs/evaluation_v0.3.md에 있고, 규칙을 그렇게 정한 까닭은 docs/design_v0.3.md의
+'채점 규칙'에 있다. v0.2의 것은 docs/evaluation_v0.2.md이고, 그 규칙 그대로 채점하는 코드는 태그 v0.2의 것이다.
 
     uv run python -m real_estate_qa_agent.evaluate check                           # 요금 없음
     uv run python -m real_estate_qa_agent.evaluate run pilot --set pilot --max-usd 3   # 요금이 나온다
@@ -16,7 +16,8 @@ v0.2의 것이다. v0.3에서 고친 규칙은 docs/design_v0.3.md의 '채점 �
   시스템 프롬프트의 옛 판으로 돌리려면 --prompt-version N을 준다(prompt.py). 적지 않으면 가장 새 판이다.
 - grade: 기록만 읽어 채점하고(grade.py) 요약을 쓴다(summary.py). 손으로 붙인 세부 원인이 있으면 합친다(causes.py).
   모델을 부르지 않으므로 몇 번이든 다시 할 수 있다. --without에 문항 번호를 적으면 그 문항들을 뺀 숫자도 함께 적는다.
-- compare: 끝난 두 실행을 지금의 채점기로 다시 채점해 문항끼리 견준다(paired.py). 프롬프트의 판을 견줄 때 쓴다.
+- compare: 끝난 두 실행을 지금의 채점기로 다시 채점해 문항끼리 견준다(paired.py). 프롬프트의 판을 견줄 때 쓴다. 새 판의
+  프롬프트에 적어 준 정답 규칙을 묻는 문항과 나머지를 나눠 적는다.
 
 실행 하나가 폴더 하나다: data/runs/v0.3/<실행 이름>/ (저장소 맨 위에서 구한다. paths.py)
     conditions.json   시작할 때의 조건. 이어 할 때 하나라도 다르면 시작하지 않는다(conditions.py)

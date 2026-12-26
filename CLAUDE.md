@@ -15,7 +15,7 @@
 - 판마다 따로 두는 것은 문항(`questions/<판>/`), 실행 기록(`data/runs/<판>/`), 결과(`results/<판>/`), 평가 계획(`docs/evaluation_<판>.md`), 설계 문서(`docs/design_<판>.md`)다. 지금 판의 것은 `questions/v0.3/`, `data/runs/v0.3/`, `results/v0.3/`, `docs/evaluation_v0.3.md`, `docs/design_v0.3.md`다.
 - 코드가 스스로 정하는 경로(실행 기록, 결과, 문항, `.env`, `RAW_DIR`에 적은 상대 경로, 명령의 기본 폴더, git을 부르는 자리)는 `src/real_estate_qa_agent/paths.py`가 구한 저장소 맨 위를 기준으로 한다. 명령을 돌린 폴더를 기준으로 하는 것은 명령줄에 적은 경로뿐이다. 코드에 새 경로를 둘 때도 `paths.from_root()`를 거친다.
 - `paths`의 함수는 `paths.runs_dir()`처럼 모듈을 거쳐 부른다. `from .paths import runs_dir`로 가져오면 테스트가 그 자리를 임시 폴더로 바꾸지 못해 진짜 기록 폴더에 쓰게 된다.
-- 판을 올릴 때는 실행 기록과 결과의 판(`paths.RUN_VERSION`), 그 판의 상한(`records.TOTAL_LIMIT_USD`), 이 파일에 적힌 경로를 함께 고친다. 질문 세트를 새로 만들면 세트의 판과 seed와 틀 번호의 첫 글자(`questions/__init__.py`의 `SET_VERSIONS`, `SEEDS`, `SET_LETTERS`), dev로 나누는 묶음(`questions/build.py`의 `dev_groups`, `_GROUP_SIZES`), 평가 명령이 고르는 세트와 회차(`evaluate/__init__.py`의 `SETS`, `REPEATS`)도 함께 고친다.
+- 판을 올릴 때는 실행 기록과 결과의 판(`paths.RUN_VERSION`), 그 판의 상한(`records.TOTAL_LIMIT_USD`), 이 파일에 적힌 경로를 함께 고친다. 질문 세트를 새로 만들면 세트의 판과 seed와 틀 번호의 첫 글자(`questions/__init__.py`의 `SET_VERSIONS`, `SEEDS`, `SET_LETTERS`), dev로 나누는 묶음(`questions/build.py`의 `dev_groups`, `_GROUP_SIZES`), 평가 명령이 고르는 세트와 회차(`evaluate/__init__.py`의 `SETS`, `REPEATS`)도 함께 고친다. 지난 판의 평가 계획을 코드와 견주는 `tests/test_evaluation_plan.py`는 새 판에서 프롬프트나 도구, 채점 규칙을 고치기 시작할 때 지운다.
 
 ## 테스트와 검사
 
@@ -27,7 +27,7 @@
 - 시스템 프롬프트는 판마다 파일 하나다(`src/real_estate_qa_agent/prompts/system_prompt_v<N>.md`). 본문을 고칠 때는 가장 새 판의 파일을 다음 번호의 이름으로 복사해 고치고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 파일과 해시는 고치지 않는다.
 - 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 아래를 열지 않는다. 시험 문항의 글이나 정답, 틀의 성질이 들어 있다.
   - v0.2: `questions/v0.2/test.jsonl`, `data/review/v0.2/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.2/`와 `results/v0.2/` 아래), 정답과 견주려고 따로 쓴 SQL과 그 결과(`questions/v0.2_crosscheck/`), `docs/questions_v0.2.md`, 문항을 만든 기록 `questions/v0.2/build.json`.
-  - v0.3: `questions/v0.3/test.jsonl`, 시험 문항을 만든 기록 `questions/v0.3/build_test.json`, `data/review/v0.3/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.3/`와 `results/v0.3/` 아래. v0.2의 시험 문항을 다시 물은 실행도 든다), 정답과 견주려고 따로 쓰는 SQL과 그 결과, `docs/questions_v0.3.md`. dev 문항을 만든 기록 `questions/v0.3/build_dev.json`은 열어도 된다.
+  - v0.3: `questions/v0.3/test.jsonl`, 시험 문항을 만든 기록 `questions/v0.3/build_test.json`, `data/review/v0.3/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.3/`와 `results/v0.3/` 아래. v0.2의 시험 문항을 다시 물은 실행도 든다), 정답과 견주려고 따로 쓰는 SQL과 그 결과, `docs/questions_v0.3.md`, 시험 결과를 적은 뒤의 `docs/evaluation_v0.3.md` 맨 아래 절('실행 뒤에 알게 된 것'). dev 문항을 만든 기록 `questions/v0.3/build_dev.json`은 열어도 된다.
   - 여러 판에 걸친 것: 시험 문항의 틀이 든 `src/real_estate_qa_agent/questions/templates/`, 문항을 만드는 코드 `src/real_estate_qa_agent/questions/build.py`, `tests/recount*.py`, `tests/test_questions*.py`.
   - `docs/evaluation_v0.2.md`의 171 ~ 188행('실행 뒤에 알게 된 것'의 두 소절 '모두 맞은 결과를 다시 확인한 것'과 '규칙의 글과 코드가 다른 곳'). v0.2 시험 문항의 번호가 적혀 있다. 이 파일은 줄 범위를 주고 읽는다.
   - GitHub Actions의 로그. 실패한 테스트의 글과 ruff가 짚은 코드 줄이 찍힌다. 프롬프트를 고치는 세션은 작업과 단계의 성공, 실패만 본다.
@@ -46,12 +46,12 @@
 ## 평가 계획과 채점 규칙
 
 - 평가 계획과 채점 규칙은 판마다 굳힌다. v0.2의 평가 계획(`docs/evaluation_v0.2.md`의 본문)은 고치지 않는다. v0.2의 숫자를 낸 채점 규칙과 통과 기준은 태그 `v0.2`의 코드에 있다.
-- v0.3의 평가 계획은 `docs/evaluation_v0.3.md`다. 채점 규칙과 통과 기준(`questions/compare.py`, `questions/spec.py`의 `RowOrder`와 `MAX_ANY_ORDER_ROWS`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`), 두 실행을 견주는 규칙(`evaluate/paired.py`의 `ALPHA`, `RESAMPLES`, `SEED`, `TAIL`과 판정하는 조건 `not_judged`)은 v0.3의 규칙으로 고쳐 쓴다. v0.3에서 시험 세트를 처음 돌린 뒤에는 계획의 본문과 이 규칙들을 고치지 않는다.
+- v0.3의 평가 계획은 `docs/evaluation_v0.3.md`다. 채점 규칙과 통과 기준(`questions/compare.py`, `questions/spec.py`의 `RowOrder`와 `MAX_ANY_ORDER_ROWS`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`), 두 실행을 견주는 규칙(`evaluate/paired.py`의 `ALPHA`, `RESAMPLES`, `SEED`, `TAIL`, `WRITTEN_RULES`와 판정하는 조건 `not_judged`)은 v0.3의 규칙으로 고쳐 쓴다. v0.3에서 시험 세트를 처음 돌린 뒤에는 계획의 본문과 이 규칙들을 고치지 않는다.
 - 값 하나가 같은지 가리는 규칙은 두 곳에 있다. 채점기의 `questions/compare.py`의 `same_value`와, 가짜 답 시험이 상수를 고르는 `evaluate/selfcheck.py`의 `_apart`다. 채점기가 틀렸을 때 시험까지 함께 틀리지 않게 일부러 따로 적은 것이므로, 규칙을 바꾸면 두 곳을 함께 고치고 하나로 합치지 않는다.
 - 시험 세트를 돌린 뒤의 예외는 코드가 평가 계획과 다르게 동작하는 것이 드러났을 때뿐이다. 작성자의 확인을 받아 코드를 계획에 맞추고, 고치기 전과 뒤의 숫자를 함께 적는다.
 
 ## 숫자와 문서
 
 - 측정하지 않은 숫자를 문서에 쓰지 않는다. 숫자에는 조건(판, 데이터의 지역과 기간, 실행한 날)을 붙인다.
-- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate`의 `grade`, `compare`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/<판>/<실행 이름>_causes.jsonl`뿐이다. `report`는 쓸 파일을 `--out`으로 받고 이미 있는 파일은 덮어쓰지 않는다. 지난 판의 결과 파일(`results/v0.1/`, `results/v0.2/`)은 다시 만들지 않는다.
+- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate`의 `grade`, `compare`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 채점이 보지 않는 답 글을 읽어 센 수는 평가 계획의 맨 아래 절('실행 뒤에 알게 된 것')에 적고 거기서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/<판>/<실행 이름>_causes.jsonl`뿐이다. `report`는 쓸 파일을 `--out`으로 받고 이미 있는 파일은 덮어쓰지 않는다. 지난 판의 결과 파일(`results/v0.1/`, `results/v0.2/`)은 다시 만들지 않는다.
 - 답이나 문서가 법률·세무 판단이나 투자 권유로 읽히지 않게 한다. 특정 개인을 찾거나 모아 보는 기능은 만들지 않는다.

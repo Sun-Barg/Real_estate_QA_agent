@@ -25,7 +25,7 @@ class Kind(StrEnum):
     INT = "int"  # 정확히 같아야 한다
     REAL = "real"  # 질문이 정한 자릿수의 반올림 범위 안이면 같다
     TEXT = "text"  # 앞뒤 공백을 정리한 뒤 완전히 같아야 한다
-    LABEL = "label"  # 채점하지 않는다. 월별·연도별 표에서 달과 해를 적은 열이다
+    LABEL = "label"  # 채점하지 않는다. 월별 표의 달, 요일별 표의 요일처럼 그 행이 무엇인지 적은 열이다
 
 
 class RowOrder(StrEnum):
