@@ -36,6 +36,7 @@ KNOWN_VERSIONS = {
     1: "694e39fde8546b2cc7ad0ee6168ed29ac3880b8bf2e3c5ce096688947c5ae049",
     2: "db2f6fb1739dfbbf12be265f74244ba150410c6150e6fa7992732afc8dde1b95",
     3: "72e7e9643b1068c246a5f555395f0faf6072d3d98a6c51a48ad2bfcd16731f7c",
+    4: "7f474dbfa454c896a922a9487a84a388c279e35a670ca75e73ea50c7028c3ff1",
 }
 # 있는 판은 모두 골라 돌릴 수 있으므로(evaluate run --prompt-version), 판마다 지금의 DB와 범위를 설명하는지 본다.
 each_version = pytest.mark.parametrize("version", sorted(KNOWN_VERSIONS))
