@@ -154,10 +154,11 @@ def test_empty_table_is_wrong() -> None:
 
 
 def test_failures_and_labels_line_up() -> None:
-    """갈래의 순서는 결정 9와 2026-12-22에 정한 것 1이다. 요약의 표가 이 순서로 나온다."""
+    """갈래의 순서는 결정 9와 2026-12-22에 정한 것 1이다. 요약의 표가 이 순서로 나온다. '요청 오류'는 v0.3의 것이다."""
     assert list(FAILURE_LABELS) == list(Failure)
     assert list(FAILURE_LABELS.values()) == [
         "오류",
+        "요청 오류",
         "모델의 거절",
         "잘림",
         "형식 깨짐",
@@ -168,8 +169,9 @@ def test_failures_and_labels_line_up() -> None:
         "옮겨 적기 틀림",
         "SQL 결과 틀림",
     ]
-    assert {outcome.value for outcome in Outcome} - {"answer"} == {failure.value for failure in list(Failure)[:7]}
-    assert set(GROUNDING_LABELS) == set(Grounding)
+    ended = [failure.value for failure in Failure if failure is not Failure.BAD_REQUEST][:7]
+    assert {outcome.value for outcome in Outcome} - {"answer"} == set(ended)
+    assert list(GROUNDING_LABELS) == list(Grounding)
 
 
 # ---- 글자로 적은 숫자
@@ -250,7 +252,7 @@ def grounded(rows: tuple[tuple, ...], result: SqlResult | None) -> str:
         (1e22, 1.0000001e22, "mismatch"),  # 큰 수를 지수로 적었다고 허용 폭이 커지지 않는다
         ("가온타운", " 가온타운 ", "exact"),
         ("가온타운", "나래마을", "mismatch"),
-        ("7", 7, "exact"),
+        ("7", 7, "as_numbers"),  # 결과의 숫자를 글자로 적은 답은 따로 센다(v0.3 채점 규칙 5)
         ("2024-07-01", "2024-07-01", "exact"),
         (None, None, "exact"),
         (None, 0, "mismatch"),

@@ -8,10 +8,11 @@ import logging
 import ntpath
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 
 import psycopg
 
@@ -31,12 +32,12 @@ from ..questions.spec import Question, load_questions
 from ..report import KST
 from ..role import check_agent_role
 from ..sqltool import SqlLimits, SqlTool
-from . import REPEATS, SETS, pick
+from . import REPEATS, SETS, paired, pick
 from .causes import causes_path
 from .conditions import build_conditions, git_state, open_run, questions_sha256, read_conditions
-from .runner import Budget, Runner, make_jobs, remaining
+from .runner import Budget, Job, Record, Runner, make_jobs, remaining
 from .selfcheck import selfcheck
-from .summary import add_causes, build_summary, grade_all, grade_line
+from .summary import Graded, add_causes, build_summary, grade_all, grade_line
 
 log = logging.getLogger("real_estate_qa_agent")
 
@@ -138,8 +139,9 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
     return 0
 
 
-def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
-    folder = paths.runs_dir() / args.name
+def _read_run(name: str, conn: psycopg.Connection) -> tuple[dict[str, Any], list[Job], list[Record], list[Graded]]:
+    """실행 하나의 조건 파일, 돌릴 일, 기록, 채점 결과. 문항 파일이나 DB가 그때와 다르면 채점하지 않고 멈춘다."""
+    folder = paths.runs_dir() / name
     conditions = read_conditions(folder)
     same = conditions["same"]
     path = questions_path(paths.from_root(QUESTIONS_DIR), SETS[same["set"]])
@@ -147,12 +149,34 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
         raise EvaluateError(f"{path.as_posix()}이(가) 이 실행을 시작할 때의 파일과 다릅니다. 채점하지 않습니다.")
     found = records.read_records(folder / records.RECORDS_FILE)
     if not found:
-        raise EvaluateError(f"{args.name}에는 채점할 기록이 없습니다.")
+        raise EvaluateError(f"{name}에는 채점할 기록이 없습니다.")
     questions = pick(same["set"], load_questions(path))
     # 답에 적힌 SQL은 그 실행이 쓴 제한으로 다시 돌린다.
     tool, jobs = SqlTool(conn, SqlLimits(**same["sql_limits"])), make_jobs(questions, same["repeats"])
     _confirm_answers(tool, questions)
-    graded = add_causes(grade_all(jobs, found, tool.run), causes_path(args.name))
+    return conditions, jobs, found, add_causes(grade_all(jobs, found, tool.run), causes_path(name))
+
+
+def _refuse_keys(texts: Iterable[str], settings: Settings) -> None:
+    """쓰려는 글에 인증키나 그 모양의 글이 있으면 멈춘다."""
+    for text in texts:
+        if any(key in text for key in (settings.model_key, settings.service_key) if key) or _KEY_SHAPE.search(text):
+            raise EvaluateError("채점 결과에 인증키나 그 모양의 글이 들어 있습니다. 쓰지 않고 멈춥니다.")
+
+
+def _plans() -> list[tuple[str, int]]:
+    """요약의 비용 어림에 보일 실행들: 시범을 뺀 세트마다 (이름, 문항 수 × 기본 회차)."""
+    plans = []
+    for name, split in SETS.items():
+        if name != "pilot":
+            number = len(pick(name, load_questions(questions_path(paths.from_root(QUESTIONS_DIR), split))))
+            plans.append((f"{name} 세트 {number}문항 × {REPEATS[name]}회", number * REPEATS[name]))
+    return plans
+
+
+def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
+    folder = paths.runs_dir() / args.name
+    conditions, jobs, found, graded = _read_run(args.name, conn)
     grades = "".join(json.dumps(grade_line(item), ensure_ascii=False) + "\n" for item in graded)
     summary = build_summary(
         args.name,
@@ -165,10 +189,10 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
         spent_total=records.spent_usd(paths.runs_dir()),
         total_limit=records.TOTAL_LIMIT_USD,
         now=datetime.now(KST),
+        without=args.without,
+        plans=_plans(),
     )
-    for text in (grades, summary):
-        if any(key in text for key in (settings.model_key, settings.service_key) if key) or _KEY_SHAPE.search(text):
-            raise EvaluateError("채점 결과에 인증키나 그 모양의 글이 들어 있습니다. 쓰지 않고 멈춥니다.")
+    _refuse_keys((grades, summary), settings)
     targets = [(folder / GRADES_FILE, folder / SUMMARY_FILE)]
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -183,6 +207,40 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
         return 0
     counted = [item for item in graded if item.counted]
     log.info("%d번을 채점해 %d번 맞았습니다.", len(counted), sum(item.grade.correct for item in counted))
+    return 0
+
+
+def _compare(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
+    """두 실행을 지금의 채점기로 다시 채점해 문항끼리 견준다. 둘 다 끝난 실행이어야 한다."""
+    names = (args.base, args.new)
+    if args.base == args.new:
+        raise EvaluateError("같은 실행을 두 번 적었습니다. 기준 실행과 새 실행의 이름을 차례로 적습니다.")
+    sames, graded = [], []
+    for name in names:
+        conditions, jobs, found, grades = _read_run(name, conn)
+        left = sum(len(some) for some in remaining(jobs, found))
+        if left:
+            raise EvaluateError(f"{name}은(는) 아직 {left}번이 남은 실행입니다. 두 실행을 모두 끝낸 뒤에 견줍니다.")
+        sames.append(conditions["same"])
+        graded.append(grades)
+    refusal = paired.cannot_pair(sames[0], sames[1])
+    if refusal is not None:
+        raise EvaluateError(refusal)
+    text = paired.build_comparison(
+        names,
+        (sames[0], sames[1]),
+        (graded[0], graded[1]),
+        graded_at=git_state(outside="results"),
+        now=datetime.now(KST),
+    )
+    _refuse_keys((text,), settings)
+    targets = [paths.runs_dir() / args.new / f"compare_{args.base}.md"]
+    if args.out is not None:
+        args.out.mkdir(parents=True, exist_ok=True)
+        targets.append(args.out / f"{args.new}_compare_{args.base}.md")
+    for path in targets:
+        path.write_text(text, encoding="utf-8", errors="backslashreplace", newline="\n")
+        log.info("두 실행을 견준 글을 썼습니다: %s", path.as_posix())
     return 0
 
 
@@ -243,7 +301,18 @@ def _parser() -> argparse.ArgumentParser:
     grade = commands.add_parser("grade", help="기록을 채점하고 요약을 쓴다. 요금 없음")
     grade.add_argument("name", type=_run_name, help="채점할 실행의 이름")
     grade.add_argument("--out", type=Path, help="결과를 이 폴더에도 쓴다(저장소에 올릴 시험 세트의 결과)")
-    for command, function in ((check, _check), (run, _run), (grade, _grade)):
+    grade.add_argument(
+        "--without",
+        nargs="+",
+        default=(),
+        metavar="문항",
+        help="요약에 이 문항들을 뺀 숫자도 함께 적는다. 문항 번호를 띄어 적는다. 채점 결과의 줄은 그대로다",
+    )
+    compare = commands.add_parser("compare", help="끝난 두 실행을 문항끼리 견준다(부호 검정과 부트스트랩). 요금 없음")
+    compare.add_argument("base", type=_run_name, help="기준 실행의 이름(고치기 전의 프롬프트로 돌린 것)")
+    compare.add_argument("new", type=_run_name, help="새 실행의 이름(고친 프롬프트로 돌린 것)")
+    compare.add_argument("--out", type=Path, help="견준 글을 이 폴더에도 쓴다(저장소에 올릴 시험 세트의 결과)")
+    for command, function in ((check, _check), (run, _run), (grade, _grade), (compare, _compare)):
         command.set_defaults(function=function)
     return parser
 

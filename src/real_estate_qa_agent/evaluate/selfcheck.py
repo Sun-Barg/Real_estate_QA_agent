@@ -2,12 +2,15 @@
 
     정답        정답 SQL을 돌려 그 결과를 질문이 정한 자릿수로 적는다      모두 맞아야 하고 근거가 일치해야 한다
     빈 답       SQL 없이 빈 표를 낸다                                      모두 틀려야 하고 근거가 없어야 한다
-    상수 답     SQL 없이, 정답과 같은 크기의 표를 1로 채워 낸다            모두 틀려야 하고 근거가 없어야 한다
+    상수 답     SQL 없이, 정답과 같은 크기의 표를 한 숫자로 채워 낸다      모두 틀려야 하고 근거가 없어야 한다
     함정 답     함정 SQL을 돌려 그 결과를 적는다                           모두 틀려야 하고 근거는 일치해야 한다
 
 채점기가 맞은 답을 틀렸다고 하거나 틀린 답을 맞았다고 하면 유료 실행의 숫자가 뜻을 잃는다. 그래서 evaluate run은 모델을
 부르기 전에 이번에 돌릴 문항으로 이 시험을 하고, 하나라도 어긋나면 시작하지 않는다. 모델만 가짜이고 그래프, SQL 도구,
 기록 파일, 채점기는 실제 실행이 쓰는 것이다. 기록은 임시 폴더에 쓰고 지운다. 요금이 나오지 않는다.
+
+상수 답을 채우는 숫자는 1이고, 1이 정답의 어느 값과 같다고 채점될 수 있으면 그렇지 않은 가장 작은 자연수다(v0.3 채점
+규칙 3). 언제나 1로 채우면 정답이 1뿐인 문항에서 상수 답이 정답과 같아져 이 시험이 멈춘다.
 """
 
 from __future__ import annotations
@@ -71,10 +74,34 @@ def _copy(question: Question) -> Callable[[Sequence[Sequence[Cell]]], list[list[
     return lambda rows: [[_written(c, v) for c, v in zip(question.columns, row, strict=True)] for row in rows]
 
 
-def _ones(question: Question) -> Callable[[Sequence[Sequence[Cell]]], list[list[Cell]]]:
-    """정답과 같은 크기의 표를 1로 채우는 함수. 정답 표가 없는 문항에는 한 칸짜리를 낸다."""
-    width, height = max(1, len(question.columns)), max(1, len(question.rows))
-    return lambda rows: [[1] * width for _ in range(height)]
+def _apart(question: Question) -> int:
+    """정답 표에서 채점하는 어느 칸과도 같다고 채점될 수 없는 가장 작은 자연수.
+
+    채점기의 비교 함수를 부르지 않고 규칙을 여기에 다시 적었다. 채점기가 틀렸을 때 이 시험까지 함께 틀리지 않게 하려는
+    것이다. 정수 칸은 같은 수, 실수 칸은 차이가 질문이 정한 자릿수의 반 단위 이하인 수, 글자 칸은 적으면 같은 글자가
+    되는 수를 피한다.
+    """
+    numbers: list[tuple[Decimal, Decimal]] = []  # (정답의 값, 같다고 보는 차이의 한계)
+    texts: set[str] = set()
+    for row in question.rows:
+        for column, value in zip(question.columns, row, strict=True):
+            if column.kind is Kind.LABEL or value is None or isinstance(value, bool):
+                continue
+            if column.kind is Kind.TEXT:
+                texts.add(str(value).strip())
+            else:
+                allowed = Decimal(0) if column.digits is None else Decimal(5).scaleb(-column.digits - 1)
+                numbers.append((Decimal(str(value)), allowed))
+    constant = 1
+    while str(constant) in texts or any(abs(constant - gold) <= allowed for gold, allowed in numbers):
+        constant += 1
+    return constant
+
+
+def _constant(question: Question) -> Callable[[Sequence[Sequence[Cell]]], list[list[Cell]]]:
+    """정답과 같은 크기의 표를 한 숫자로 채우는 함수. 정답 표가 없는 문항에는 한 칸짜리를 낸다."""
+    width, height, constant = max(1, len(question.columns)), max(1, len(question.rows)), _apart(question)
+    return lambda rows: [[constant] * width for _ in range(height)]
 
 
 def make_trials(questions: Sequence[Question]) -> list[Trial]:
@@ -87,7 +114,7 @@ def make_trials(questions: Sequence[Question]) -> list[Trial]:
         Trial("빈 답", {q.id: Script(Status.ANSWERED) for q in questions}, correct=False, grounded=False),
         Trial(
             "상수 답",
-            {q.id: Script(Status.ANSWERED, table=_ones(q)) for q in questions},
+            {q.id: Script(Status.ANSWERED, table=_constant(q)) for q in questions},
             correct=False,
             grounded=False,
         ),

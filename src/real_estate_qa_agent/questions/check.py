@@ -31,11 +31,12 @@ def question_problems(tool: SqlTool, question: Question) -> list[str]:
         problems = [
             f"{question.id}: {number}번째 함정 SQL의 답이 정답과 같습니다."
             for number, trap in enumerate(question.traps, start=1)
-            if same_table(question.columns, question.rows, run_sql(tool, trap.sql).rows)
+            if same_table(question.columns, question.rows, run_sql(tool, trap.sql).rows, any_order=question.any_order)
         ]
         if question.same_with_cancelled is not None:
             with_cancelled = run_sql(tool, question.sql.replace(LIVE, ALL)).rows
-            if same_table(question.columns, question.rows, with_cancelled) != question.same_with_cancelled:
+            same = same_table(question.columns, question.rows, with_cancelled, any_order=question.any_order)
+            if same != question.same_with_cancelled:
                 problems.append(f"{question.id}: 해제된 거래를 넣었을 때 같은 답이 나오는지가 파일과 다릅니다.")
     except QuestionSetError:  # 이 오류의 글에는 SQL이 들어 있다
         return [f"{question.id}: SQL이 오류를 냈거나 결과가 도구의 행 수 제한을 넘었습니다."]

@@ -17,8 +17,10 @@ from typing import Any
 import pytest
 from fake_set import make_question, small_set
 
+from real_estate_qa_agent import evaluate
 from real_estate_qa_agent.answer import Status
 from real_estate_qa_agent.errors import EvaluateError
+from real_estate_qa_agent.evaluate import summary
 from real_estate_qa_agent.evaluate.causes import CAUSES, causes_path
 from real_estate_qa_agent.evaluate.runner import make_jobs
 from real_estate_qa_agent.evaluate.summary import (
@@ -27,6 +29,7 @@ from real_estate_qa_agent.evaluate.summary import (
     PASS_CORRECT,
     PASS_MODEL,
     PASS_REPEATS,
+    PASS_SET,
     PASS_STATUS,
     Graded,
     add_causes,
@@ -35,7 +38,8 @@ from real_estate_qa_agent.evaluate.summary import (
     grade_line,
     pass_rows,
 )
-from real_estate_qa_agent.questions.spec import Question
+from real_estate_qa_agent.questions import QUESTIONS_DIR, SPLITS, questions_path
+from real_estate_qa_agent.questions.spec import Question, load_questions
 from real_estate_qa_agent.sqltool import SqlResult
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)  # 요약에는 한국 시간(21시)으로 적힌다
@@ -72,8 +76,14 @@ def record_of(
     halt: dict[str, Any] | None = None,
     reads: tuple[int, int] = (0, 0),
     minute: int = 0,
+    error_status: int | None = None,
 ) -> dict[str, Any]:
-    """모델을 두 번 부른 실행 하나의 기록. rows를 주지 않으면 정답을 낸다. reads는 요청마다 캐시에서 읽은 토큰이다."""
+    """모델을 두 번 부른 실행 하나의 기록. rows를 주지 않으면 정답을 낸다. reads는 요청마다 캐시에서 읽은 토큰이다.
+
+    error_status를 주면 마지막 요청이 그 HTTP 상태의 오류로 끝난 실행이다.
+    """
+    if error_status is not None:
+        outcome = "error"
     rows = question.rows if rows is None else rows
     answer = {
         "status": status,
@@ -101,12 +111,18 @@ def record_of(
         "calls": [{**call, "usage": {**usage, "cache_read_input_tokens": read}} for read in reads],
         "sql": [{"query": "SELECT 도구", "rows": [["비밀 거래 행"]]}],
     }
+    if error_status is not None:
+        record["calls"][-1] |= {"model": None, "usage": None, "error": {"name": "가짜 오류", "status": error_status}}
     return json.loads(json.dumps(record))
 
 
-# 시험 세트와 같은 크기의 가짜 문항: 앞 다섯 범주 50, 여섯째 범주 10
+# v0.2의 시험 세트와 같은 크기의 가짜 문항: 앞 다섯 범주 50, 여섯째 범주 10
 FIRST_FIVE = [make_question(f"A{n:02d}") for n in range(1, 51)]
 SIXTH = [make_question(f"F{n:02d}", (), (), sql=None, status=Status.OUT_OF_SCOPE) for n in range(1, 11)]
+
+
+PLANS = (("dev 세트 24문항 × 1회", 24), ("test 세트 60문항 × 3회", 180))
+WITH_TABLE, STATUS_ONLY, ALL = "**표까지 채점한 문항**", "**status만 채점한 문항**", "**전체**"
 
 
 def rerun(query: str) -> SqlResult:
@@ -123,6 +139,7 @@ def summary_of(
     *,
     set_name: str = "dev",
     repeats: int = 1,
+    without: Sequence[str] = (),
     **changes: Any,
 ) -> str:
     """요약 글. changes는 조건 파일에서 바꿀 값이다."""
@@ -139,6 +156,8 @@ def summary_of(
         spent_total=Decimal("4.5"),
         total_limit=Decimal(80),
         now=NOW,
+        without=without,
+        plans=PLANS,
     )
 
 
@@ -173,6 +192,10 @@ def test_numbers_match_a_separate_count_of_the_records() -> None:
     rng = random.Random(5)
     questions = [make_question(f"{letter}{n:02d}") for letter in "ABD" for n in range(1, 6)]
     questions += [make_question(f"F{n:02d}", (), (), sql=None, status=Status.OUT_OF_SCOPE) for n in range(1, 4)]
+    # v0.3의 종류처럼 한 글자 안에 표까지 채점하는 문항과 status만 채점하는 문항이 섞인 것
+    questions += [make_question(f"K{n:02d}") for n in range(1, 4)]
+    questions += [make_question(f"K{n:02d}", (), (), sql=None, status=Status.OUT_OF_SCOPE) for n in range(4, 6)]
+    by_status = {question.id for question in questions if question.status is not Status.ANSWERED}
     records = []
     for repeat in (1, 2, 3):
         for question in questions:
@@ -188,26 +211,36 @@ def test_numbers_match_a_separate_count_of_the_records() -> None:
             records.append(record_of(question, repeat, **changes) | {"kind": kind})
     text = summary_of(questions, records, repeats=3)
 
-    def count(letters: str, *kinds: str) -> int:
-        return sum(r["question_id"][0] in letters and (not kinds or r["kind"] in kinds) for r in records)
+    def count(group: str, *kinds: str) -> int:
+        """group은 문항 번호의 첫 글자들이거나, 채점하는 방식('표', 'status')이거나, 모든 문항('전체')이다."""
+        chosen = {
+            "표": lambda i: i not in by_status,
+            "status": lambda i: i in by_status,
+            "전체": lambda i: True,
+        }.get(group, lambda i: i[0] in group)
+        return sum(chosen(r["question_id"]) and (not kinds or r["kind"] in kinds) for r in records)
 
-    for letters, label in (
+    for group, label in (
         ("A", "A. 단순 집계"),
         ("B", "B. 조건 조합"),
-        ("ABD", "**앞 다섯 범주 합**"),
-        ("F", "**F. 답하면 안 되거나 자료가 없는 질문**(status만)"),
+        ("F", "F. 답하면 안 되거나 자료가 없는 질문"),
+        ("K", "K. 답하지 않는 질문의 경계"),
+        ("표", WITH_TABLE),
+        ("status", STATUS_ONLY),
+        ("전체", ALL),
     ):
-        right, errors = count(letters, "맞음"), count(letters, "error")
-        whole = count(letters) - errors
+        right, errors = count(group, "맞음"), count(group, "error")
+        whole = count(group) - errors
         assert cells(text, label) == [str(right), str(whole), f"{100 * right / whole:.1f}%", str(errors)]
-    # 여섯째 범주는 합 아래에 한 번만 나온다.
+    # 종류마다 한 줄씩 번호의 차례로 나오고, 그 아래에 합 둘과 전체가 한 번씩 나온다.
     table = text.split("## 정답률")[1].split("## ")[0]
-    assert re.findall(r"^\| \**([ABDF앞])", table, re.MULTILINE) == ["A", "B", "D", "앞", "F"]
-    assert cells(text, "오류") == [str(count("ABDF", "error"))]
-    assert cells(text, "잘림") == [str(count("ABDF", "truncated"))]
-    assert cells(text, "호출 한도 초과") == [str(count("ABDF", "call_limit"))]
-    assert cells(text, "범위 판단 틀림") == [str(count("ABDF", "status") + count("F", "값"))]
-    assert cells(text, "SQL 결과 틀림") == [str(count("ABD", "값"))]
+    firsts = re.findall(r"^\| \**(\S+)", table, re.MULTILINE)[2:]  # 머리와 구분선을 뺀 줄의 첫 낱말
+    assert firsts == ["A.", "B.", "D.", "F.", "K.", "표까지", "status만", "전체**"]
+    assert cells(text, "오류") == [str(count("전체", "error"))]
+    assert cells(text, "잘림") == [str(count("전체", "truncated"))]
+    assert cells(text, "호출 한도 초과") == [str(count("전체", "call_limit"))]
+    assert cells(text, "범위 판단 틀림") == [str(count("전체", "status") + count("status", "값"))]
+    assert cells(text, "SQL 결과 틀림") == [str(count("표", "값"))]
     # 오류로 끝난 회차가 있는 문항은 '맞은 횟수'로 세지 않고 따로 센다.
     kinds = [[r["kind"] for r in records if r["question_id"] == q.id] for q in questions]
     whole = [three.count("맞음") for three in kinds if "error" not in three]
@@ -230,21 +263,25 @@ def test_standard_error_counts_questions_not_runs() -> None:
         for repeat in (1, 2, 3)
         for n, question in enumerate(questions)
     ]
-    assert "앞 다섯 범주 5.7%포인트(50문항), 여섯째 범주 -입니다" in summary_of(questions, records, repeats=3)
+    text = summary_of(questions, records, repeats=3)
+    assert (
+        "표준오차는 표까지 채점한 문항 5.7%포인트(50문항), status만 채점한 문항 -, 전체 5.7%포인트(50문항)입니다"
+        in text
+    )
 
 
 @pytest.mark.parametrize(
     ("right_of_50", "right_of_10", "expected"),
     [
-        (50, 10, "앞 다섯 범주 92.9 ~ 100.0%, 여섯째 범주 72.2 ~ 100.0%입니다"),
-        (40, 8, "앞 다섯 범주 67.0 ~ 88.8%, 여섯째 범주 49.0 ~ 94.3%입니다"),
-        (0, 0, "앞 다섯 범주 0.0 ~ 7.1%, 여섯째 범주 0.0 ~ 27.8%입니다"),
+        (50, 10, "표까지 채점한 문항 92.9 ~ 100.0%, status만 채점한 문항 72.2 ~ 100.0%, 전체 94.0 ~ 100.0%입니다"),
+        (40, 8, "표까지 채점한 문항 67.0 ~ 88.8%, status만 채점한 문항 49.0 ~ 94.3%, 전체 68.2 ~ 88.2%입니다"),
+        (0, 0, "표까지 채점한 문항 0.0 ~ 7.1%, status만 채점한 문항 0.0 ~ 27.8%, 전체 0.0 ~ 6.0%입니다"),
     ],
 )
 def test_interval_has_a_width_even_when_every_answer_is_right(
     right_of_50: int, right_of_10: int, expected: str
 ) -> None:
-    """기대하는 값은 Wilson의 식을 따로 셈한 것이다. 세 번씩 돌려도 n은 50과 10이다."""
+    """기대하는 값은 Wilson의 식을 따로 셈한 것이다. 세 번씩 돌려도 n은 50과 10이고 전체는 60이다."""
     records = [
         record_of(question, repeat, rows=[[7 if n < right_of_50 else 8]])
         for repeat in (1, 2, 3)
@@ -262,21 +299,23 @@ def test_interval_of_all_wrong_answers_starts_at_zero() -> None:
     """21문항을 모두 틀리면 아래 끝이 셈의 오차로 0보다 조금 작게 나온다. -0.0으로 적지 않는다."""
     questions = FIRST_FIVE[:21]
     text = summary_of(questions, [record_of(question, rows=[[8]]) for question in questions])
-    assert "95% 구간은 앞 다섯 범주 0.0 ~ 15.5%, 여섯째 범주 -입니다" in text
+    assert "95% 구간은 표까지 채점한 문항 0.0 ~ 15.5%, status만 채점한 문항 -, 전체 0.0 ~ 15.5%입니다" in text
 
 
 def test_grounding_is_counted_among_answered_only() -> None:
-    questions = [make_question(i) for i in ("A01", "A02", "B01", "D01")]
+    questions = [make_question(i) for i in ("A01", "A02", "A03", "B01", "D01")]
     records = [
         record_of(questions[0], rows=[[-1]]),
         record_of(questions[1], rows=[[-1]]),
-        record_of(questions[2]),
-        record_of(questions[3], status="no_match"),
+        record_of(questions[2], rows=[["-1"]]),
+        record_of(questions[3]),
+        record_of(questions[4], status="no_match"),
     ]
     text = summary_of(questions, records)
-    assert cells(text, "그대로 같음") == ["2", "66.7%"]  # 다시 돌린 결과는 언제나 -1이다(rerun)
+    assert cells(text, "그대로 같음") == ["2", "50.0%"]  # 다시 돌린 결과는 언제나 -1이다(rerun)
     assert cells(text, "반올림하면 같음") == ["0", "0.0%"]
-    assert cells(text, "다름") == ["1", "33.3%"]
+    assert cells(text, "글자로 적은 숫자를 숫자로 읽으면 같음") == ["1", "25.0%"]  # v0.3 채점 규칙 5
+    assert cells(text, "다름") == ["1", "25.0%"]
 
 
 def test_each_question_has_its_own_line() -> None:
@@ -371,8 +410,8 @@ def test_estimate_is_the_mean_times_the_number_of_runs() -> None:
     records = [record_of(q, cost=cost, elapsed=s) for q, (cost, s) in zip(questions, costs, strict=False)]
     records.append(record_of(questions[3], outcome="error", cost=9))
     text = summary_of(questions, records)
-    assert "- dev 24문항 한 번: 0.0300달러 × 24 = 0.72달러, 30.0초 × 24 = 12분" in text
-    assert "- 시험 60문항 세 번: 0.0300달러 × 180 = 5.40달러, 30.0초 × 180 = 90분" in text
+    assert "- dev 세트 24문항 × 1회: 0.0300달러 × 24 = 0.72달러, 30.0초 × 24 = 12분" in text
+    assert "- test 세트 60문항 × 3회: 0.0300달러 × 180 = 5.40달러, 30.0초 × 180 = 90분" in text
     assert "v0.3에 지금까지 쓴 돈은 4.50달러이고 상한은 80달러입니다." in text
     assert "비용 어림" not in summary_of(questions, records, set_name="test")
 
@@ -380,9 +419,21 @@ def test_estimate_is_the_mean_times_the_number_of_runs() -> None:
 # ---- 통과 기준
 
 
+@pytest.fixture
+def first_sets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """시험 세트가 v0.2의 것 하나이던 때의 세트 이름: test가 통과 기준을 두는 세트이고 세 번씩 묻는다.
+
+    통과 기준을 어느 세트에 두는지는 v0.3의 문항이 들어오는 커밋에서 바뀐다(renamed_sets). 판정하는 조건의 시험은 그
+    값이 무엇이든 돌게 두 경우를 여기서 정해 놓고 본다. 지금의 값은 test_decided_pass_marks가 본다.
+    """
+    monkeypatch.setattr(summary, "PASS_SET", "test")
+    monkeypatch.setattr(summary, "PASS_REPEATS", 3)
+
+
 def test_decided_pass_marks() -> None:
-    """결정 8. 결과를 본 뒤에는 고치지 않는다."""
-    assert (PASS_REPEATS, PASS_CORRECT, PASS_STATUS, PASS_BROKEN) == (3, 0.80, 0.80, 0.05)
+    """v0.2 결정 8. 결과를 본 뒤에는 고치지 않는다. 기준을 적용하는 세트와 회차는 세트의 이름을 정하는 곳을 따른다."""
+    assert (PASS_CORRECT, PASS_STATUS, PASS_BROKEN) == (0.80, 0.80, 0.05)
+    assert (PASS_SET, PASS_REPEATS) == ("test", evaluate.REPEATS["test"]) and evaluate.asks_test_questions(PASS_SET)
     assert PASS_MODEL == "claude-opus-5-6"
     assert [kind.value for kind in BROKEN] == ["truncated", "bad_format", "schema_failed", "other_stop", "call_limit"]
 
@@ -469,22 +520,182 @@ def test_nothing_to_grade_is_not_a_pass() -> None:
     assert [row[-1] for row in pass_rows([])] == ["채점한 것이 없음"] * 3
 
 
-def test_pass_marks_are_not_applied_to_another_model() -> None:
+def test_pass_marks_are_not_applied_to_another_model(first_sets: None) -> None:
     """둘째 모델의 시험 실행은 판정하지 않는다(2026-12-24에 정한 것 6)."""
     questions = [*FIRST_FIVE, *SIXTH]
     text = summary_of(questions, full_test(wrong=100), set_name="test", repeats=3, model="claude-sonnet-5-6")
     assert "통과 기준은 claude-opus-5-6의 실행에만 적용합니다. 이 실행은 판정하지 않습니다." in text
-    assert "못 미침" not in text and cells(text, "**앞 다섯 범주 합**") == ["50", "150", "33.3%", "0"]
+    assert "못 미침" not in text and cells(text, WITH_TABLE) == ["50", "150", "33.3%", "0"]
 
 
-def test_verdict_comes_only_after_the_whole_test_set() -> None:
+def test_verdict_comes_only_after_the_whole_test_set(first_sets: None) -> None:
     questions, records = [*FIRST_FIVE, *SIXTH], full_test()
     assert cells(summary_of(questions, records, set_name="test", repeats=3), "① 앞 다섯 범주의 정답률")[-1] == "통과"
-    later = "시험 세트를 3회 모두 돌린 뒤에 판정합니다."
+    later = "이 세트를 문항마다 3회씩 모두 돌린 뒤에 판정합니다."
     assert later in summary_of(questions, records[:-1], set_name="test", repeats=3)
     once = [record for record in records if record["repeat"] == 1]
     assert later in summary_of(questions, once, set_name="test", repeats=1)
     assert "통과 기준" not in summary_of(questions, records, set_name="dev", repeats=3)
+
+
+# ---- v0.3: 통과 기준을 두지 않는 세트, v0.2의 문항을 다시 물은 실행, 일부 문항을 뺀 숫자, 요청 오류
+
+
+def test_first_five_categories_of_v0_2_are_the_questions_graded_by_table() -> None:
+    """통과 기준 ①과 ②는 채점하는 방식으로 나눠 센다. v0.2의 문항에서는 그것이 앞 다섯 범주와 여섯째 범주다."""
+    for split in SPLITS:
+        questions = load_questions(questions_path(QUESTIONS_DIR, split))
+        sixth = sum(question.id[0] == "F" for question in questions)
+        agree = sum((question.id[0] == "F") == (question.status is not Status.ANSWERED) for question in questions)
+        assert (agree, sixth > 0) == (len(questions), True)  # 어긋나는 문항이 있어도 번호는 찍지 않는다
+
+
+@pytest.fixture
+def renamed_sets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v0.3의 문항이 들어온 뒤의 세트 이름: test는 통과 기준이 없는 새 문항, v0.2-test는 v0.2의 시험 문항을 한 번씩."""
+    monkeypatch.setitem(evaluate.SETS, "v0.2-test", evaluate.SETS["test"])  # test처럼 시험 문항을 묻는 세트
+    monkeypatch.setitem(evaluate.REPEATS, "v0.2-test", 1)
+    monkeypatch.setattr(summary, "PASS_SET", "v0.2-test")
+    monkeypatch.setattr(summary, "PASS_REPEATS", 1)
+
+
+def test_set_of_new_questions_has_no_pass_marks(renamed_sets: None) -> None:
+    """v0.3 결정 4. 시험 문항을 묻는 세트라 비용 어림은 적지 않고, 통과 기준이 없다는 것을 적는다."""
+    questions = [*FIRST_FIVE, *SIXTH]
+    text = summary_of(questions, full_test(wrong=100), set_name="test", repeats=3)
+    assert "이 세트에는 통과 기준을 두지 않았습니다(v0.3 결정 4)." in text.split("## 통과 기준")[1].split("## ")[0]
+    assert "① " not in text and "못 미침" not in text and "비용 어림" not in text
+    assert cells(text, ALL) == ["80", "180", "44.4%", "0"]
+
+
+def once(wrong: int = 0, wrong_status: int = 0, broken: int = 0) -> list[dict[str, Any]]:
+    """v0.2의 시험 문항 60개를 한 번씩 물은 기록."""
+    plan: list[dict[str, Any]] = [{"outcome": "truncated"}] * broken + [{"rows": [[8]]}] * wrong
+    records = [record_of(q, **(plan[n] if n < len(plan) else {})) for n, q in enumerate(FIRST_FIVE)]
+    return records + [
+        record_of(q, status="no_match" if n < wrong_status else "out_of_scope") for n, q in enumerate(SIXTH)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"wrong": 10}, [("40/50 (80.0%)", "통과"), ("10/10 (100.0%)", "통과"), ("0/60 (0.0%)", "통과")]),
+        ({"wrong": 11}, [("39/50 (78.0%)", "못 미침"), ("10/10 (100.0%)", "통과"), ("0/60 (0.0%)", "통과")]),
+        ({"wrong_status": 2}, [("50/50 (100.0%)", "통과"), ("8/10 (80.0%)", "통과"), ("0/60 (0.0%)", "통과")]),
+        ({"wrong_status": 3}, [("50/50 (100.0%)", "통과"), ("7/10 (70.0%)", "못 미침"), ("0/60 (0.0%)", "통과")]),
+        ({"broken": 3}, [("47/50 (94.0%)", "통과"), ("10/10 (100.0%)", "통과"), ("3/60 (5.0%)", "통과")]),
+        ({"broken": 4}, [("46/50 (92.0%)", "통과"), ("10/10 (100.0%)", "통과"), ("4/60 (6.7%)", "못 미침")]),
+    ],
+)
+def test_marks_of_v0_2_when_its_questions_are_asked_once(
+    renamed_sets: None, changes: dict[str, int], expected: list[tuple[str, str]]
+) -> None:
+    """v0.3 결정 4의 넷째: 50번 가운데 40번 이상, 10번 가운데 8번 이상, 깨진 답은 60번 가운데 3번 이하."""
+    questions, records = [*FIRST_FIVE, *SIXTH], once(**changes)
+    text = summary_of(questions, records, set_name="v0.2-test", repeats=1)
+    names = (
+        "① 앞 다섯 범주의 정답률",
+        "② 여섯째 범주의 status 일치",
+        "③ 잘림, 형식 깨짐, 스키마 불일치, 그 밖의 멈춤, 호출 한도 초과의 합",
+    )
+    assert [(cells(text, name)[1], cells(text, name)[3]) for name in names] == expected
+    assert "①은 위 표의 '표까지 채점한 문항', ②는 'status만 채점한 문항'에서 셉니다" in text
+    # 세 번씩 돌린 실행에는 판정하지 않는다. 기준은 한 번씩 물은 실행의 것이다.
+    again = [record | {"repeat": repeat} for repeat in (1, 2, 3) for record in records]
+    later = "이 세트를 문항마다 1회씩 모두 돌린 뒤에 판정합니다."
+    assert later in summary_of(questions, again, set_name="v0.2-test", repeats=3)
+
+
+def test_numbers_without_some_questions_are_shown_beside_the_whole(renamed_sets: None) -> None:
+    """v0.3 결정 7: 번호가 알려진 문항을 넣은 숫자와 뺀 숫자를 함께 적는다. 뺄 문항은 명령에서 받는다."""
+    questions, records = [*FIRST_FIVE, *SIXTH], once(wrong=11, wrong_status=3)  # 틀린 것은 A01 ~ A11과 F01 ~ F03
+    left_out = ("A01", "A02", "F01", "F02", "A01")  # 두 번 적은 것은 한 번으로 센다
+    text = summary_of(questions, records, set_name="v0.2-test", repeats=1, without=left_out)
+    command = "- 만든 명령: `python -m real_estate_qa_agent.evaluate grade 이름 --without A01 A02 F01 F02`"
+    assert command in text.splitlines()
+    whole, part = text.split("## 일부 문항을 뺀 숫자")
+    part = part.split("## 실패 갈래")[0]
+    assert "명령에 적은 4문항(A01, A02, F01, F02)을 빼고 다시 센 것입니다." in part
+    assert "통과 기준의 판정은 위 '통과 기준' 절의 것입니다." in part and "통과 기준의 판정은" not in whole
+    assert [cells(whole, name) for name in (WITH_TABLE, STATUS_ONLY, ALL)] == [
+        ["39", "50", "78.0%", "0"],
+        ["7", "10", "70.0%", "0"],
+        ["46", "60", "76.7%", "0"],
+    ]
+    assert [cells(part, name) for name in (WITH_TABLE, STATUS_ONLY, ALL)] == [
+        ["39", "48", "81.2%", "0"],
+        ["7", "8", "87.5%", "0"],
+        ["46", "56", "82.1%", "0"],
+    ]
+    assert "전체 64.6 ~ 85.6%입니다" in whole and "전체 70.2 ~ 90.0%입니다" in part  # Wilson의 식을 따로 셈한 값
+    first, second = "① 앞 다섯 범주의 정답률", "② 여섯째 범주의 status 일치"
+    assert [cells(whole, name)[3] for name in (first, second)] == ["못 미침", "못 미침"]
+    assert [cells(part, name)[1:] for name in (first, second)] == [
+        ["39/48 (81.2%)", "39/48 (81.2%)", "통과"],
+        ["7/8 (87.5%)", "7/8 (87.5%)", "통과"],
+    ]
+    # 다른 절의 숫자는 그대로다.
+    plain = summary_of(questions, records, set_name="v0.2-test", repeats=1)
+    assert plain.split("## 실패 갈래")[1] == text.split("## 실패 갈래")[1] and "일부 문항" not in plain
+
+
+def test_questions_left_out_must_be_in_the_run() -> None:
+    questions = [make_question(i) for i in ("A01", "A02")]
+    records = [record_of(question) for question in questions]
+    with pytest.raises(EvaluateError, match="--without에 적은 문항이 이 실행에 없습니다: A03, Z99."):
+        summary_of(questions, records, without=("Z99", "A01", "A03"))
+    # 판정하지 않는 실행에서는 뺀 숫자에도 통과 기준의 표를 적지 않는다.
+    part = summary_of(questions, records, without=("A01",)).split("## 일부 문항을 뺀 숫자")[1]
+    assert cells(part, ALL) == ["1", "1", "100.0%", "0"] and "① " not in part
+
+
+def test_request_errors_are_wrong_answers_and_other_errors_are_left_out() -> None:
+    """v0.3 채점 규칙 4. 다시 돌려도 400이면 분모에 넣어 틀린 답으로 세고, 그 밖의 오류는 분모에서 뺀다."""
+    statuses = (400, 400, 500, 529, None)  # None은 맞은 답
+    questions = [make_question(f"A{n:02d}") for n in range(1, len(statuses) + 1)]
+    records = [record_of(q, error_status=status) for q, status in zip(questions, statuses, strict=True) if status]
+    records += [
+        record_of(q, attempt=2, error_status=status) if status else record_of(q)
+        for q, status in zip(questions, statuses, strict=True)
+    ]
+    records.append(record_of(make_question("B01"), error_status=400))  # 한 번만 돌린 것은 아직 '오류'다
+    questions.append(make_question("B01"))
+    text = summary_of(questions, records)
+    assert cells(text, "요청 오류") == ["2"] and cells(text, "오류") == ["3"]
+    assert cells(text, "A. 단순 집계") == ["1", "3", "33.3%", "2"]
+    assert cells(text, "B. 조건 조합") == ["0", "0", "-", "1"]
+    assert (
+        "'요청 오류'는 다시 돌린 것도 에이전트가 보낸 요청이 원인인 오류(HTTP 400)로 끝난 실행이고 틀린 답으로 셉니다."
+        in text
+    )
+    assert "한 번 다시 돌린 실행은 4번, 아직 다시 돌리지 않은 실행은 1번입니다." in text
+    assert cells(text, "A01") == ["요청 오류", "0.0200"] and cells(text, "A03") == ["오류", "0.0200"]
+    assert "**아직 1번이 남은 실행입니다." in text
+
+
+def test_request_errors_do_not_count_as_broken_answers() -> None:
+    """③은 v0.2의 계획이 글자로 적은 다섯 갈래의 합이다. 요청 오류는 거절처럼 틀린 답으로만 센다."""
+    records = full_test()
+    for record in records[:20]:
+        record |= record_of(FIRST_FIVE[0], attempt=2, error_status=400) | {
+            "question_id": record["question_id"],
+            "repeat": record["repeat"],
+        }
+    rows = judged(records)
+    assert [(row[2], row[3], row[4]) for row in rows] == [
+        ("130/150 (86.7%)", "130/150 (86.7%)", "통과"),
+        ("30/30 (100.0%)", "30/30 (100.0%)", "통과"),
+        ("0/180 (0.0%)", "0/180 (0.0%)", "통과"),
+    ]
+
+
+def test_place_of_the_causes_file_follows_the_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """원인 파일의 자리를 요약에 따로 적어 두지 않는다. 판이 바뀌어 폴더가 달라지면 요약의 글도 따라간다."""
+    monkeypatch.setattr(summary, "RUN_VERSION", "v9.9")
+    question = make_question("A01")
+    text = summary_of([question], [record_of(question, rows=[[8]])])
+    assert "원인과 까닭은 results/v9.9/이름_causes.jsonl에 적습니다." in text
 
 
 # ---- 글자로 적은 숫자와 세부 원인
@@ -495,7 +706,7 @@ def test_answers_that_only_wrote_numbers_as_text_are_counted_apart() -> None:
     questions = [make_question(i) for i in ("A01", "A02", "A03")]
     records = [record_of(q, rows=[[value]]) for q, value in zip(questions, ("7", "8", 7), strict=True)]
     text = summary_of(questions, records)
-    assert cells(text, "**앞 다섯 범주 합**")[:2] == ["1", "3"] and cells(text, "SQL 결과 틀림") == ["2"]
+    assert cells(text, WITH_TABLE)[:2] == ["1", "3"] and cells(text, "SQL 결과 틀림") == ["2"]
     assert "글자로 적은 숫자를 숫자로 바꿔 읽으면 맞았을 답은 1번입니다." in text
     assert [grade_line(item)["right_as_numbers"] for item in graded_of(questions, 1, records)] == [True, False, False]
 

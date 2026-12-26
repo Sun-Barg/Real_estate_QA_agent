@@ -14,7 +14,15 @@ WHOLE = Column("평균(정수로)", Kind.REAL, 0)
 MONTH = Column("월", Kind.LABEL)
 NAME = Column("단지명", Kind.TEXT)
 
-CATEGORIES = {"A": "단순 집계", "B": "조건 조합", "D": "시계열", "F": "답하면 안 되거나 자료가 없는 질문"}
+CATEGORIES = {
+    "A": "단순 집계",
+    "B": "조건 조합",
+    "D": "시계열",
+    "F": "답하면 안 되거나 자료가 없는 질문",
+    # v0.3의 종류. 한 종류 안에 표까지 채점하는 문항과 status만 채점하는 문항이 섞인다.
+    "G": "여러 단계 계산",
+    "K": "답하지 않는 질문의 경계",
+}
 
 
 def make_question(

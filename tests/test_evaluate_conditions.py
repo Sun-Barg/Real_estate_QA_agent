@@ -111,6 +111,16 @@ def test_test_set_needs_a_clean_commit(tmp_path: Path, monkeypatch: pytest.Monke
     assert built(tmp_path, "dev")["noted"]["uncommitted"] is True  # dev는 적어만 두고 시작한다
 
 
+def test_any_set_that_asks_test_questions_is_tied_to_a_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v0.3에서는 v0.2의 시험 문항도 다른 이름의 세트로 묻는다. 이름이 test가 아니어도 같은 조건을 건다."""
+    monkeypatch.setitem(SETS, "v0.2-test", SETS["test"])
+    monkeypatch.setattr(conditions, "git_state", lambda: (COMMIT, False))
+    assert built(tmp_path, "v0.2-test")["same"]["commit"] == COMMIT
+    monkeypatch.setattr(conditions, "git_state", lambda: (COMMIT, True))
+    with pytest.raises(EvaluateError, match="커밋하지 않은 변경이 없는 저장소에서만"):
+        built(tmp_path, "v0.2-test")
+
+
 # ---- 이어 하기
 
 

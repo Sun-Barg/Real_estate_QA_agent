@@ -1,4 +1,4 @@
-"""평가의 명령줄 시험: run, grade, check를 실제 DB와 가짜 모델로 끝까지 돌린다.
+"""평가의 명령줄 시험: run, grade, check, compare를 실제 DB와 가짜 모델로 끝까지 돌린다.
 
 문항 파일은 임시 폴더에 쓴 작은 세트(fake_set.py)다. 저장소의 questions/ 아래는 읽지 않는다.
 """
@@ -116,10 +116,14 @@ def test_run_then_grade(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixtu
     assert [(line["question_id"], line["correct"]) for line in grades] == [(r["question_id"], True) for r in records]
     assert [line["grounding"] for line in grades] == ["exact", "rounded", "rounded", "exact", None, None]
     summary = (folder / "summary.md").read_text(encoding="utf-8")
-    assert summary.startswith("# 평가 결과: dev-1\n") and "| **앞 다섯 범주 합** | 4 | 4 | 100.0% | 0 |" in summary
+    assert summary.startswith("# 평가 결과: dev-1\n") and "| **표까지 채점한 문항** | 4 | 4 | 100.0% | 0 |" in summary
     assert f"- 실행한 커밋: {'a' * 40}\n- 채점한 커밋: {'b' * 40}\n" in summary
     assert "이 실행에 쓴 돈은 모두 0.1100달러입니다" in summary
     assert "v0.3에 지금까지 쓴 돈은 1.61달러이고 상한은 80달러입니다." in summary  # ask에 쓴 1.5달러까지
+    # 비용 어림에 보이는 실행의 크기는 세트의 문항 수와 기본 회차에서 나온다(이 시험의 문항 파일은 둘 다 6문항이다).
+    assert "- dev 세트 6문항 × 1회: 0.0183달러 × 6 = 0.11달러" in summary
+    assert "- test 세트 6문항 × 3회: 0.0183달러 × 18 = 0.33달러" in summary
+    assert "pilot 세트" not in summary  # 시범은 어림해 보일 실행이 아니다
 
 
 def test_screen_never_shows_a_question_or_an_answer(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -427,6 +431,9 @@ def test_test_set_with_uncommitted_changes_is_refused(
         ["grade", "aux"],
         ["run", "dev-1.", "--set", "dev", "--max-usd", "3"],  # Windows는 끝의 점을 떼어 dev-1과 같은 폴더로 만든다
         ["run", "..", "--set", "dev", "--max-usd", "3"],
+        ["grade", "dev-1", "--without"],  # 뺄 문항을 하나는 적어야 한다
+        ["compare", "dev-1"],  # 실행 둘을 적어야 한다
+        ["compare", "ask", "dev-1"],
         [],
     ],
 )
@@ -604,6 +611,104 @@ def test_summary_with_a_key_in_it_is_not_written(
     said = refused(["grade", "dev-1", "--out", str(runs_dir / "out")], capsys)
     assert "인증키나 그 모양의 글이 들어 있습니다" in said and leak not in said
     assert (folder / "summary.md").read_text(encoding="utf-8") == before and not (runs_dir / "out").exists()
+
+
+# ---- 일부 문항을 뺀 숫자와 두 실행 견주기
+
+
+def test_grade_can_show_the_numbers_without_some_questions(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    assert cli.main(["grade", "dev-1"]) == 0
+    folder = runs_dir / "dev-1"
+    plain = (folder / "grades.jsonl").read_bytes()
+    assert cli.main(["grade", "dev-1", "--without", "A02", "F08"]) == 0
+    summary = (folder / "summary.md").read_text(encoding="utf-8")
+    assert "- 만든 명령: `python -m real_estate_qa_agent.evaluate grade dev-1 --without A02 F08`\n" in summary
+    assert "| **전체** | 6 | 6 | 100.0% | 0 |" in summary.split("## 일부 문항을 뺀 숫자")[0]
+    assert "| **전체** | 4 | 4 | 100.0% | 0 |" in summary.split("## 일부 문항을 뺀 숫자")[1].split("## ")[0]
+    assert (folder / "grades.jsonl").read_bytes() == plain  # 실행마다의 줄은 그대로다
+    capsys.readouterr()
+    assert "--without에 적은 문항이 이 실행에 없습니다: Z99." in refused(["grade", "dev-1", "--without", "Z99"], capsys)
+    assert (folder / "summary.md").read_text(encoding="utf-8") == summary  # 맞지 않으면 앞서 쓴 요약도 그대로 둔다
+
+
+class WrongFirst(Oracle):
+    """둘째 요청(첫 문항의 답)에서 표의 값과 SQL을 모두 틀리게 낸다."""
+
+    def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+        reply = super().invoke(messages)
+        if self.requests == 2:
+            (block,) = reply.content
+            block["text"] = json.dumps(json.loads(block["text"]) | {"sql": "SELECT 5", "rows": [[5]]})
+        return reply
+
+
+def test_compare_two_finished_runs(
+    bench: Path, runs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, model_factory=Factory(WrongFirst())) == 0
+    assert cli.main(["run", "dev-2", "--set", "dev", "--max-usd", "5"], model_factory=Factory()) == 0
+    before = {name: (runs_dir / name / "records.jsonl").read_bytes() for name in ("dev-1", "dev-2")}
+    capsys.readouterr()
+    out, factory = tmp_path / "results" / "v0.3", Factory()
+    assert cli.main(["compare", "dev-1", "dev-2", "--out", str(out)], model_factory=factory) == 0
+    assert factory.calls == []  # 견주는 일은 모델을 만들지 않는다
+    text = (runs_dir / "dev-2" / "compare_dev-1.md").read_text(encoding="utf-8")
+    assert [path.name for path in out.iterdir()] == ["dev-2_compare_dev-1.md"]
+    assert (out / "dev-2_compare_dev-1.md").read_text(encoding="utf-8") == text
+    assert text.startswith("# 두 실행 견주기: dev-1(기준 실행)과 dev-2(새 실행)\n")
+    assert f"- 채점한 커밋: {'b' * 40}\n" in text
+    assert "| 새 실행에서 더 많이 맞은 문항 | 1 |" in text and "| 맞은 횟수가 같은 문항 | 5 |" in text
+    assert "| A01 | 0 | 1 |" in text
+    assert "판정하지 않습니다." in text and "두 실행의 프롬프트가 같습니다." in text  # dev이고 프롬프트도 같다
+    printed = capsys.readouterr()
+    assert "두 실행을 견준 글을 썼습니다" in printed.err
+    for secret in ("질문 글", "가온타운", "SELECT"):
+        assert secret not in printed.out + printed.err + text
+    # 견주는 일은 기록을 고치지 않고 채점 결과도 쓰지 않는다.
+    assert {name: (runs_dir / name / "records.jsonl").read_bytes() for name in before} == before
+    assert sorted(path.name for path in (runs_dir / "dev-2").iterdir()) == [
+        "compare_dev-1.md",
+        "conditions.json",
+        "records.jsonl",
+    ]
+
+
+def test_compare_refuses_runs_that_cannot_be_paired(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    capsys.readouterr()
+    assert "같은 실행을 두 번 적었습니다" in refused(["compare", "dev-1", "dev-1"], capsys)
+    assert "조건 파일이 없습니다" in refused(["compare", "dev-1", "never-run"], capsys)
+    half = ["run", "half", "--set", "dev", "--max-usd", "5"]
+    assert cli.main(half, model_factory=Factory(Oracle({4: api_error(401)}))) == 1  # 둘째 문항에서 멈춘다
+    capsys.readouterr()
+    for argv in (["compare", "dev-1", "half"], ["compare", "half", "dev-1"]):
+        assert "half은(는) 아직 5번이 남은 실행입니다. 두 실행을 모두 끝낸 뒤에 견줍니다." in refused(argv, capsys)
+    assert cli.main(["run", "twice", "--set", "dev", "--max-usd", "5", "--repeats", "2"], model_factory=Factory()) == 0
+    capsys.readouterr()
+    assert "두 실행의 회차 수이(가) 달라 문항끼리 견줄 수 없습니다." in refused(["compare", "dev-1", "twice"], capsys)
+    assert not list(runs_dir.glob("*/compare_*.md"))
+
+
+@pytest.mark.parametrize("leak", [FAKE_MODEL_KEY, FAKE_KEY, "sk-" + "ant-" + "x" * 8])
+def test_comparison_with_a_key_in_it_is_not_written(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, leak: str
+) -> None:
+    monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", FAKE_KEY)
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    assert cli.main(["run", "dev-2", "--set", "dev", "--max-usd", "5"], model_factory=Factory()) == 0
+    # 견준 글에 기록에서 그대로 옮겨지는 글은 커밋의 이름뿐이다. 거기에 키가 섞인 경우를 지어낸다.
+    records = runs_dir / "dev-2" / "records.jsonl"
+    text = records.read_text(encoding="utf-8")
+    assert f'"commit": "{"a" * 40}"' in text
+    records.write_text(text.replace(f'"commit": "{"a" * 40}"', f'"commit": "{leak}"'), encoding="utf-8")
+    said = refused(["compare", "dev-1", "dev-2", "--out", str(runs_dir / "out")], capsys)
+    assert "인증키나 그 모양의 글이 들어 있습니다" in said and leak not in said
+    assert not list(runs_dir.glob("*/compare_*.md")) and not (runs_dir / "out").exists()
 
 
 # ---- DB가 없을 때

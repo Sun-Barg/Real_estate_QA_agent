@@ -29,6 +29,7 @@ from ..prompt import SystemPrompt
 from ..questions.spec import Question
 from ..records import RECORDS_FILE
 from ..sqltool import SqlLimits, tool_spec
+from . import asks_test_questions
 
 CONDITIONS_FILE = "conditions.json"
 _PACKAGES = ("langgraph", "langchain-core", "langchain-anthropic", "anthropic", "psycopg")
@@ -120,7 +121,7 @@ def build_conditions(
         "commit": commit,
         "uncommitted": uncommitted,
     }
-    if set_name == "test":
+    if asks_test_questions(set_name):
         if commit is None or uncommitted:
             raise EvaluateError(
                 "시험 세트는 커밋하지 않은 변경이 없는 저장소에서만 시작합니다. "

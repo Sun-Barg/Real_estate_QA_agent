@@ -28,6 +28,18 @@ class Kind(StrEnum):
     LABEL = "label"  # 채점하지 않는다. 월별·연도별 표에서 달과 해를 적은 열이다
 
 
+class RowOrder(StrEnum):
+    """답의 행을 정답과 어떤 순서로 견주는지."""
+
+    GIVEN = "given"  # 질문이 순서를 정해 준다. 행을 순서대로 견준다
+    ANY = "any"  # 질문이 순서를 정해 줄 수 없다(말하면 어떻게 답하라는 것까지 알려 주게 된다). 순서를 보지 않는다
+
+
+# 행의 순서를 보지 않는 문항의 정답이 가질 수 있는 가장 많은 행. 채점이 답의 행을 늘어놓는 순서를 모두 견주기 때문이다
+# (8행이면 40,320가지).
+MAX_ANY_ORDER_ROWS = 8
+
+
 @dataclass(frozen=True)
 class Column:
     name: str
@@ -61,6 +73,19 @@ class Question:
     traps: tuple[Trap, ...]
     # 해제된 거래를 넣어도 같은 답이 나오는지. 그러면 이 문항은 그 실수를 잡지 못한다. 뷰를 쓰지 않으면 None이다.
     same_with_cancelled: bool | None
+    row_order: RowOrder = RowOrder.GIVEN
+
+    def __post_init__(self) -> None:
+        if self.row_order is RowOrder.ANY and len(self.rows) > MAX_ANY_ORDER_ROWS:
+            raise ValueError(
+                f"행의 순서를 보지 않는 문항의 정답은 {MAX_ANY_ORDER_ROWS}행 이하여야 합니다: "
+                f"{self.id}, {len(self.rows)}행"
+            )
+
+    @property
+    def any_order(self) -> bool:
+        """채점이 행의 순서를 보지 않는 문항인지."""
+        return self.row_order is RowOrder.ANY
 
     def to_json(self) -> str:
         columns = []
@@ -82,6 +107,9 @@ class Question:
             "traps": [{"mistake": trap.mistake, "sql": trap.sql} for trap in self.traps],
             "same_with_cancelled": self.same_with_cancelled,
         }
+        # 순서대로 견주는 문항에는 키를 적지 않는다. 이 키가 생기기 전에 굳힌 문항 파일(v0.2)이 그대로 다시 나온다.
+        if self.row_order is not RowOrder.GIVEN:
+            record["row_order"] = self.row_order.value
         return json.dumps(record, ensure_ascii=False, allow_nan=False)
 
     @classmethod
@@ -99,6 +127,7 @@ class Question:
             rules=tuple(raw["rules"]),
             traps=tuple(Trap(t["mistake"], t["sql"]) for t in raw["traps"]),
             same_with_cancelled=raw["same_with_cancelled"],
+            row_order=RowOrder(raw.get("row_order", RowOrder.GIVEN.value)),
         )
 
 

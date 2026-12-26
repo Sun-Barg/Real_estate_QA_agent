@@ -37,7 +37,7 @@
 
 ## 유료 실행과 기록
 
-- `python -m real_estate_qa_agent.ask`와 `python -m real_estate_qa_agent.evaluate run`은 모델 API를 불러 요금이 나온다. 작성자가 PC에서만 돌린다. `evaluate check`와 `evaluate grade`는 요금이 없다. 테스트는 가짜 모델만 쓰고 실제 API에 나가지 않는다.
+- `python -m real_estate_qa_agent.ask`와 `python -m real_estate_qa_agent.evaluate run`은 모델 API를 불러 요금이 나온다. 작성자가 PC에서만 돌린다. `evaluate check`, `evaluate grade`, `evaluate compare`는 요금이 없다. 테스트는 가짜 모델만 쓰고 실제 API에 나가지 않는다.
 - `data/runs/<판>/`의 기록은 돈을 내고 얻은 것이고 그 판에 쓴 돈의 합도 여기서 센다. 지우거나 고치지 않는다. 지금 코드는 `data/runs/v0.3/`에 쓰고 상한은 80달러다. v0.2의 기록(`data/runs/v0.2/`)과 30달러 상한은 따로이고 지금 코드는 그 폴더를 읽지 않는다. v0.3의 비용을 다시 어림한 값이 60달러를 넘으면 계속하기 전에 작성자에게 묻는다.
 - 위 규칙의 예외는 하나다. 기록의 줄이 깨져 명령이 멈추면 작성자의 확인을 받고 이렇게 한다. `records.jsonl`을 같은 폴더에 `records_broken_<날짜>.jsonl`로 복사해 두고, `records.jsonl`에서 깨진 줄만 뺀다. 그 줄에 쓴 돈은 `data/runs/<판>/lost/records.jsonl`에 `{"cost_usd": 금액, "note": "날짜, 실행 이름, 까닭"}` 한 줄로 적어 상한에 계속 들게 한다(그래서 `lost`는 실행 이름으로 쓰지 못한다). 금액은 깨진 줄에 남은 `cost_usd`이고, 남아 있지 않으면 Console의 금액에서 다른 기록의 합을 뺀 값이다. 뺀 문항은 같은 명령을 다시 돌리면 새로 묻는다. 결과를 보고 고른 것이 아니므로 시험 세트에서도 그렇게 한다.
 - 가격표(`src/real_estate_qa_agent/pricing.py`)를 고치면 확인한 날짜(`PRICES_READ_ON`)도 함께 고친다.
@@ -45,11 +45,12 @@
 ## 평가 계획과 채점 규칙
 
 - 평가 계획과 채점 규칙은 판마다 굳힌다. v0.2의 평가 계획(`docs/evaluation_v0.2.md`의 본문)은 고치지 않는다. v0.2의 숫자를 낸 채점 규칙과 통과 기준은 태그 `v0.2`의 코드에 있다.
-- v0.3의 평가 계획은 `docs/evaluation_v0.3.md`다. 채점 규칙과 통과 기준(`questions/compare.py`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`)은 v0.3의 규칙으로 고쳐 쓴다. v0.3에서 시험 세트를 처음 돌린 뒤에는 계획의 본문과 이 규칙들을 고치지 않는다.
+- v0.3의 평가 계획은 `docs/evaluation_v0.3.md`다. 채점 규칙과 통과 기준(`questions/compare.py`, `questions/spec.py`의 `RowOrder`와 `MAX_ANY_ORDER_ROWS`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`), 두 실행을 견주는 규칙(`evaluate/paired.py`의 `ALPHA`, `RESAMPLES`, `SEED`, `TAIL`과 판정하는 조건 `not_judged`)은 v0.3의 규칙으로 고쳐 쓴다. v0.3에서 시험 세트를 처음 돌린 뒤에는 계획의 본문과 이 규칙들을 고치지 않는다.
+- 값 하나가 같은지 가리는 규칙은 두 곳에 있다. 채점기의 `questions/compare.py`의 `same_value`와, 가짜 답 시험이 상수를 고르는 `evaluate/selfcheck.py`의 `_apart`다. 채점기가 틀렸을 때 시험까지 함께 틀리지 않게 일부러 따로 적은 것이므로, 규칙을 바꾸면 두 곳을 함께 고치고 하나로 합치지 않는다.
 - 시험 세트를 돌린 뒤의 예외는 코드가 평가 계획과 다르게 동작하는 것이 드러났을 때뿐이다. 작성자의 확인을 받아 코드를 계획에 맞추고, 고치기 전과 뒤의 숫자를 함께 적는다.
 
 ## 숫자와 문서
 
 - 측정하지 않은 숫자를 문서에 쓰지 않는다. 숫자에는 조건(판, 데이터의 지역과 기간, 실행한 날)을 붙인다.
-- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate grade`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/<판>/<실행 이름>_causes.jsonl`뿐이다. `report`는 쓸 파일을 `--out`으로 받고 이미 있는 파일은 덮어쓰지 않는다. 지난 판의 결과 파일(`results/v0.1/`, `results/v0.2/`)은 다시 만들지 않는다.
+- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate`의 `grade`, `compare`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/<판>/<실행 이름>_causes.jsonl`뿐이다. `report`는 쓸 파일을 `--out`으로 받고 이미 있는 파일은 덮어쓰지 않는다. 지난 판의 결과 파일(`results/v0.1/`, `results/v0.2/`)은 다시 만들지 않는다.
 - 답이나 문서가 법률·세무 판단이나 투자 권유로 읽히지 않게 한다. 특정 개인을 찾거나 모아 보는 기능은 만들지 않는다.
