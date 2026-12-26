@@ -26,6 +26,18 @@
 DB 오류(문법, 권한, 시간 초과)는 예외로 올리지 않고 SqlResult.error에 담아 돌려준다. 모델이 오류 글을 보고
 쿼리를 고칠 수 있게 하려는 것이다. 쿼리의 글자나 결과의 값을 파이썬이 옮기지 못한 것도 모델이 쓴 SQL에서 나온
 것이므로 같은 모양으로 돌려준다. 연결이 끊긴 것과 그 밖의 예외(코드의 버그)는 그대로 올린다.
+
+interval 값은 PostgreSQL이 적은 글자 그대로 돌려준다(v0.3, 2026-12-25). psycopg의 기본 로더는 interval을
+timedelta로 바꾸면서 한 달을 30일, 한 해를 365일로 친다. 그래서 age(DATE '2024-10-16', DATE '2024-08-01')은
+PostgreSQL에서 '2 mons 15 days'(76일)인데 모델에게는 "75 days, 0:00:00"으로 갔다. 'infinity'는 "0:00:00"으로 갔다
+(psycopg 3.3.10, PostgreSQL 18.7에서 봄). 고친 것은 둘이다.
+
+- 도구가 여는 커서에만 interval을 글자로 받는 로더를 등록한다. 연결의 다른 커서는 그대로 timedelta를 받는다.
+- 표기는 호출마다 IntervalStyle을 PostgreSQL의 기본값 postgres로 맞춘다. DB나 계정에 다른 표기가 걸려 있어도 같은
+  글자가 나온다(고치기 전에는 그런 연결에서 기본 로더가 NotImplementedError를 냈다). 쿼리가 스스로 set_config()로
+  바꾼 표기는 그대로 간다.
+
+date - date는 정수라서 전에도 지금도 날수 그대로 간다.
 """
 
 from __future__ import annotations
@@ -41,6 +53,7 @@ from typing import Any
 
 import psycopg
 from psycopg import sql
+from psycopg.types.string import TextLoader
 
 # 결과의 칸 하나. JSON으로 그대로 옮길 수 있는 값만 쓴다.
 Cell = str | int | float | bool | None
@@ -208,7 +221,11 @@ class SqlTool:
             self._conn.execute(
                 sql.SQL("SET LOCAL statement_timeout = {}").format(sql.Literal(limits.statement_timeout_ms))
             )
+            # interval 값의 표기를 DB나 계정의 설정과 상관없이 PostgreSQL의 기본값으로 맞춘다.
+            self._conn.execute("SET LOCAL intervalstyle = 'postgres'")
             with self._conn.cursor(name=_CURSOR_NAME) as cursor:
+                # interval은 PostgreSQL이 적은 글자 그대로 받는다. 기본 로더는 한 달을 30일로 쳐서 timedelta로 바꾼다.
+                cursor.adapters.register_loader("interval", TextLoader)
                 # 인자를 넘기지 않으므로 쿼리 안의 %는 그대로 간다(LIKE '%은마%').
                 cursor.execute(query)
                 fetched = cursor.fetchmany(limits.max_rows + 1)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -152,6 +152,83 @@ def test_bug_in_the_tool_is_not_reported_as_a_query_error(
     with pytest.raises(TypeError, match="코드의 버그"):
         tool.run("SELECT 1")
     assert loaded.agent.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+
+
+# ---- interval 값(v0.3)
+
+
+def test_months_in_an_interval_are_not_counted_as_thirty_days(tool: SqlTool) -> None:
+    """8월 1일부터 10월 16일까지는 76일이다. 고치기 전에는 age()의 값이 "75 days, 0:00:00"으로 갔다.
+
+    psycopg의 기본 로더가 interval의 한 달을 30일로 쳐서 timedelta로 바꾸기 때문이다. 날짜끼리 뺀 값은 정수라서
+    그때도 76이었다.
+    """
+    result = tool.run(
+        "SELECT age(DATE '2024-10-16', DATE '2024-08-01') AS gap, DATE '2024-10-16' - DATE '2024-08-01' AS days"
+    )
+    assert result.rows == (("2 mons 15 days", 76),)
+    assert json.loads(result.to_model_text())["rows"] == [["2 mons 15 days", 76]]
+
+
+def test_interval_from_a_column_of_the_table(tool: SqlTool) -> None:
+    """가짜 거래의 계약일은 모두 2024-07-15다. 10월 16일까지는 93일이고, 한 달을 30일로 치면 91일이 된다."""
+    result = tool.run(
+        "SELECT age(DATE '2024-10-16', min(deal_date)) AS gap, DATE '2024-10-16' - min(deal_date) AS days FROM apt_trade"
+    )
+    assert result.rows == (("3 mons 1 day", 93),)
+
+
+@pytest.mark.parametrize(
+    ("expression", "text"),
+    [
+        ("age(TIMESTAMP '2025-03-31', TIMESTAMP '2024-01-15')", "1 year 2 mons 16 days"),
+        ("TIMESTAMP '2024-10-16 03:00' - TIMESTAMP '2024-08-01'", "76 days 03:00:00"),
+        ("make_interval(months => 1)", "1 mon"),  # 고치기 전에는 30 days와 가릴 수 없었다
+        ("make_interval(years => 1)", "1 year"),
+        ("INTERVAL '30 days'", "30 days"),
+        ("INTERVAL '-1 day +02:03:00'", "-1 days +02:03:00"),
+        ("INTERVAL '1.5 seconds'", "00:00:01.5"),
+        ("INTERVAL '0'", "00:00:00"),
+        ("INTERVAL '1000000 years'", "1000000 years"),
+        ("'infinity'::interval", "infinity"),  # 고치기 전에는 "0:00:00"으로 갔다
+    ],
+)
+def test_interval_comes_back_as_postgresql_writes_it(tool: SqlTool, expression: str, text: str) -> None:
+    assert tool.run(f"SELECT {expression} AS gap").rows == ((text,),)
+
+
+def test_empty_interval_and_intervals_inside_other_values(tool: SqlTool) -> None:
+    """빈 값은 빈 값으로, 배열 안의 interval도 같은 글자로 온다. json 안의 것은 PostgreSQL이 이미 글자로 적는다."""
+    result = tool.run(
+        "SELECT NULL::interval AS none, ARRAY[INTERVAL '2 mons 15 days', INTERVAL '1 day'] AS list, "
+        "to_json(INTERVAL '2 mons 15 days') AS json"
+    )
+    assert result.rows == ((None, '["2 mons 15 days", "1 day"]', "2 mons 15 days"),)
+
+
+def test_interval_text_does_not_follow_the_style_set_outside_the_tool(tool: SqlTool, loaded: AgentDb) -> None:
+    """DB나 계정에 다른 IntervalStyle이 걸려 있어도 모델이 보는 글자는 같다. 도구는 그 설정을 바꿔 놓지 않는다.
+
+    고치기 전에는 이 연결에서 psycopg의 기본 로더가 NotImplementedError를 냈고, 도구는 그것을 버그로 보고 올렸다.
+    """
+    loaded.agent.execute("SET intervalstyle = 'iso_8601'")
+    assert tool.run("SELECT INTERVAL '2 mons 15 days' AS gap").rows == (("2 mons 15 days",),)
+    assert loaded.agent.execute("SHOW intervalstyle").fetchone() == ("iso_8601",)
+
+
+def test_interval_style_chosen_inside_the_query_is_kept_for_that_call_only(tool: SqlTool) -> None:
+    """쿼리가 스스로 고른 표기는 PostgreSQL이 적은 대로 간다. 기본 로더는 이 글자를 "0:02:15"로 읽었다."""
+    chosen = tool.run(
+        "SELECT set_config('intervalstyle', 'iso_8601', false) AS style, INTERVAL '2 mons 15 days' AS gap"
+    )
+    assert chosen.rows == (("iso_8601", "P2M15D"),)
+    assert tool.run("SELECT INTERVAL '2 mons 15 days' AS gap").rows == (("2 mons 15 days",),)
+
+
+def test_only_the_cursor_of_the_tool_reads_intervals_as_text(tool: SqlTool, loaded: AgentDb) -> None:
+    """로더는 도구가 여는 커서에만 건다. 같은 연결의 다른 커서는 psycopg의 기본값대로 timedelta를 받는다."""
+    assert tool.run("SELECT INTERVAL '1 day' AS gap").rows == (("1 day",),)
+    assert loaded.agent.execute("SELECT INTERVAL '1 day'").fetchone() == (timedelta(days=1),)
 
 
 @pytest.mark.parametrize(
