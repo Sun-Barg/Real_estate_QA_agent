@@ -24,7 +24,7 @@
 
 ## 프롬프트와 질문 세트
 
-- 시스템 프롬프트(`src/real_estate_qa_agent/system_prompt.md`)의 본문을 고치면 판 번호를 올리고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 해시는 고치지 않는다.
+- 시스템 프롬프트는 판마다 파일 하나다(`src/real_estate_qa_agent/prompts/system_prompt_v<N>.md`). 본문을 고칠 때는 가장 새 판의 파일을 다음 번호의 이름으로 복사해 고치고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 파일과 해시는 고치지 않는다.
 - 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 아래를 열지 않는다. 시험 문항의 글이나 정답, 틀의 성질이 들어 있다.
   - v0.2: `questions/v0.2/test.jsonl`, `data/review/v0.2/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.2/`와 `results/v0.2/` 아래), 정답과 견주려고 따로 쓴 SQL과 그 결과(`questions/v0.2_crosscheck/`), `docs/questions_v0.2.md`, 문항을 만든 기록 `questions/v0.2/build.json`.
   - v0.3: `questions/v0.3/test.jsonl`, 시험 문항을 만든 기록 `questions/v0.3/build_test.json`, `data/review/v0.3/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.3/`와 `results/v0.3/` 아래. v0.2의 시험 문항을 다시 물은 실행도 든다), 정답과 견주려고 따로 쓰는 SQL과 그 결과, `docs/questions_v0.3.md`. dev 문항을 만든 기록 `questions/v0.3/build_dev.json`은 열어도 된다.

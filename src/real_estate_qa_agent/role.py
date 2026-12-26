@@ -34,7 +34,7 @@ from .logs import configure_logging, redact
 
 log = logging.getLogger("real_estate_qa_agent")
 
-# 에이전트가 읽을 수 있는 표와 뷰. 프롬프트 글(system_prompt.md)이 설명하는 것과 같아야 하고, 테스트가 확인한다.
+# 에이전트가 읽을 수 있는 표와 뷰. 프롬프트 글(prompts/의 가장 새 판)이 설명하는 것과 같아야 하고, 테스트가 확인한다.
 AGENT_RELATIONS: tuple[str, ...] = ("apt_trade", "apt_trade_not_cancelled", "region")
 
 # 계정 이름으로 받는 모양. 따옴표가 필요 없는 소문자 이름만 받아, 이름이 SQL에 끼어들 여지를 없앤다.

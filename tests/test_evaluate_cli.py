@@ -24,6 +24,7 @@ from real_estate_qa_agent.evaluate import __main__ as cli
 from real_estate_qa_agent.evaluate import conditions
 from real_estate_qa_agent.evaluate.selfcheck import ScriptModel, make_trials
 from real_estate_qa_agent.model import DEFAULT_MODEL
+from real_estate_qa_agent.prompt import available_versions, load_prompt
 from real_estate_qa_agent.questions import questions_path
 from real_estate_qa_agent.questions.spec import dump_questions
 from real_estate_qa_agent.records import append_record, read_records
@@ -217,6 +218,95 @@ def test_repeats_and_model_can_be_given(bench: Path, runs_dir: Path) -> None:
     assert factory.calls[0][1]["model"] == "claude-sonnet-5-6"
     records = read_records(runs_dir / "dev-1" / "records.jsonl")
     assert len(records) == 12 and records[0]["cost_usd"] == 0.01  # 2,500토큰 두 번, 100만에 2달러
+
+
+# ---- 시스템 프롬프트의 판 고르기(v0.3)
+
+
+class Listening(Oracle):
+    """요청마다 받은 시스템 프롬프트의 글을 적어 둔다."""
+
+    def __init__(self, failures: dict[int, BaseException] | None = None) -> None:
+        super().__init__(failures)
+        self.heard: list[str] = []
+
+    def invoke(self, messages: Sequence[Any], /) -> AIMessage:
+        (block,) = messages[0].content
+        self.heard.append(block["text"])
+        return super().invoke(messages)
+
+
+def prompt_in_the_conditions(folder: Path) -> tuple[int, str]:
+    same = json.loads((folder / "conditions.json").read_text(encoding="utf-8"))["same"]
+    return same["prompt_version"], same["prompt_sha256"]
+
+
+def test_older_prompt_version_can_be_chosen(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """고른 판의 글이 모델에게 가고, 그 판이 화면, 조건, 기록, 요약에 적힌다."""
+    older = load_prompt(2)  # 가장 옛 판도 가장 새 판도 아닌 것
+    assert 2 not in (min(available_versions()), max(available_versions()))
+    model = Listening()
+    assert cli.main([*RUN, "--prompt-version", "2"], model_factory=Factory(model)) == 0
+    assert f"시스템 프롬프트는 판 2입니다(해시 {older.sha256[:12]})." in capsys.readouterr().err
+    assert model.heard and set(model.heard) == {older.body}
+
+    folder = runs_dir / "dev-1"
+    assert prompt_in_the_conditions(folder) == (2, older.sha256)
+    records = read_records(folder / "records.jsonl")
+    assert {(record["prompt_version"], record["prompt_sha256"]) for record in records} == {(2, older.sha256)}
+    assert cli.main(["grade", "dev-1"]) == 0  # 채점은 판을 묻지 않는다. 실행의 조건에서 읽는다
+    summary = (folder / "summary.md").read_text(encoding="utf-8")
+    assert f"- 시스템 프롬프트: 판 2 (해시 {older.sha256[:12]})\n" in summary
+
+
+def test_newest_prompt_version_is_used_when_none_is_given(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    newest = load_prompt(max(available_versions()))
+    model = Listening()
+    assert cli.main(RUN, model_factory=Factory(model)) == 0
+    assert f"시스템 프롬프트는 판 {newest.version}입니다(해시 {newest.sha256[:12]})." in capsys.readouterr().err
+    assert model.heard and set(model.heard) == {newest.body}
+    assert prompt_in_the_conditions(runs_dir / "dev-1") == (newest.version, newest.sha256)
+    # 가장 새 판을 번호로 적은 것도 같은 실행이다. 다 돌았으므로 모델을 만들지 않고 끝난다.
+    done = Factory()
+    assert cli.main([*RUN, "--prompt-version", str(newest.version)], model_factory=done) == 0
+    assert done.calls == []
+
+
+def test_run_is_not_continued_with_another_prompt_version(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """판을 적지 않고 이으면 가장 새 판이 된다. 한 실행에 두 판의 답이 섞이지 않게 시작하지 않는다."""
+    chosen = [*RUN, "--prompt-version", "2"]
+    assert cli.main(chosen, model_factory=Factory(Oracle({4: api_error(401)}))) == 1  # 둘째 문항에서 멈춘다
+    records = runs_dir / "dev-1" / "records.jsonl"
+    kept = records.read_bytes()
+    capsys.readouterr()
+    said = refused(RUN, capsys)
+    assert "조건이 처음과 다릅니다" in said and f"prompt_version: 처음 2, 지금 {load_prompt().version}" in said
+    assert "시스템 프롬프트는 판" not in said  # 돌리지 않을 실행의 판을 돌리는 것처럼 알리지 않는다
+    assert "prompt_version: 처음 2, 지금 1" in refused([*RUN, "--prompt-version", "1"], capsys)
+    assert records.read_bytes() == kept and prompt_in_the_conditions(runs_dir / "dev-1")[0] == 2
+
+    again = Listening()
+    assert cli.main(chosen, model_factory=Factory(again)) == 0  # 처음과 같은 판을 적으면 잇는다
+    assert again.heard and set(again.heard) == {load_prompt(2).body}
+    assert {record["prompt_version"] for record in read_records(records)} == {2}
+
+
+@pytest.mark.parametrize("value", ["0", "99", "-1", "2.0", "셋", "v2", ""])
+def test_prompt_version_that_is_not_kept_is_refused(value: str, runs_dir: Path) -> None:
+    with pytest.raises(SystemExit) as caught:
+        cli.main([*RUN, "--prompt-version", value], model_factory=Factory())
+    assert caught.value.code == 2 and not runs_dir.exists()
+
+
+@pytest.mark.parametrize("argv", [["grade", "dev-1", "--prompt-version", "2"], ["check", "--prompt-version", "2"]])
+def test_only_a_run_takes_a_prompt_version(argv: list[str], runs_dir: Path) -> None:
+    with pytest.raises(SystemExit) as caught:
+        cli.main(argv, model_factory=Factory())
+    assert caught.value.code == 2 and not runs_dir.exists()
 
 
 # ---- 모델을 부르기 전에 멈추는 경우

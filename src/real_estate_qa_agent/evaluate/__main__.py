@@ -24,7 +24,7 @@ from ..logs import configure_logging
 from ..meter import Meter
 from ..model import DEFAULT_MODEL, build_model, require_key
 from ..pricing import price_of
-from ..prompt import load_prompt
+from ..prompt import available_versions, load_prompt
 from ..questions import QUESTIONS_DIR, SPLITS, questions_path
 from ..questions.check import set_problems
 from ..questions.spec import Question, load_questions
@@ -86,6 +86,7 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
     questions = pick(args.set, load_questions(path))
     repeats = args.repeats or REPEATS[args.set]
     limits, folder = SqlLimits(), paths.runs_dir() / args.name
+    prompt = load_prompt(args.prompt_version)
     conditions = build_conditions(
         set_name=args.set,
         questions_file=path,
@@ -93,7 +94,7 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
         repeats=repeats,
         model=args.model,
         limits=limits,
-        prompt=load_prompt(),
+        prompt=prompt,
         server=conn.execute("SHOW server_version").fetchone()[0].split()[0],
         now=datetime.now(KST),
     )
@@ -102,6 +103,8 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
     budget = Budget(root=paths.runs_dir(), folder=folder, run_limit=args.max_usd)
     fresh, failed_once = remaining(jobs, records.read_records(folder / records.RECORDS_FILE))
     spent, total = budget.spent()
+    # 판을 잘못 고른 채 돈을 쓰지 않게, 모델을 부르기 전에 어느 판인지 알린다.
+    log.info("시스템 프롬프트는 판 %d입니다(해시 %s).", prompt.version, prompt.sha256[:12])
     log.info(
         "실행 %s: %s 세트 %d문항 × %d회 = %d번, 남은 것 %d번. 쓴 돈은 이 실행 %.2f/%s달러, %s %.2f/%s달러.",
         args.name,
@@ -123,7 +126,7 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
         # 이어 하는 사이에 커밋이 바뀔 수 있어(dev) 기록마다 적는다.
         stamp = {name: conditions["noted"][name] for name in ("commit", "uncommitted")}
         secrets = (settings.model_key, settings.service_key)
-        stopped = Runner(Agent(meter, tool), meter, jobs, budget, stamp=stamp, secrets=secrets).run()
+        stopped = Runner(Agent(meter, tool, prompt), meter, jobs, budget, stamp=stamp, secrets=secrets).run()
         if stopped:
             log.error(
                 "멈췄습니다: %s. 까닭을 없앤 뒤 같은 명령을 다시 돌리면 남은 것부터 잇습니다"
@@ -231,6 +234,12 @@ def _parser() -> argparse.ArgumentParser:
     defaults = ", ".join(f"{name} {number}" for name, number in REPEATS.items())
     run.add_argument("--repeats", type=_count, help=f"문항마다 돌릴 횟수 (기본 {defaults})")
     run.add_argument("--model", default=DEFAULT_MODEL, help=f"모델 이름 (기본 {DEFAULT_MODEL})")
+    run.add_argument(
+        "--prompt-version",
+        type=int,
+        choices=available_versions(),
+        help="시스템 프롬프트의 판 (적지 않으면 가장 새 판). 이어 할 때는 처음과 같은 판을 적는다",
+    )
     grade = commands.add_parser("grade", help="기록을 채점하고 요약을 쓴다. 요금 없음")
     grade.add_argument("name", type=_run_name, help="채점할 실행의 이름")
     grade.add_argument("--out", type=Path, help="결과를 이 폴더에도 쓴다(저장소에 올릴 시험 세트의 결과)")
