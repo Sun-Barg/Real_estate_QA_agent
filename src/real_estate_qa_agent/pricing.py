@@ -20,7 +20,7 @@ from typing import Any
 
 from .errors import AgentSetupError
 
-PRICES_READ_ON = "2026-12-24"
+PRICES_READ_ON = "2026-12-26"
 _MILLION = 1_000_000
 # 추론 지역이 미국으로 묶인 요청에는 모든 토큰 값이 1.1배다. 이 코드는 지역을 정해 보내지 않지만, 워크스페이스의
 # 기본값이 미국이면 붙을 수 있어 응답이 알려 준 지역을 본다.
