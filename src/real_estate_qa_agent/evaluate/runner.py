@@ -30,6 +30,7 @@ from ..questions.spec import Question
 from ..records import (
     RECORDS_FILE,
     TOTAL_LIMIT_USD,
+    TOTAL_NAME,
     append_record,
     budget_refusal,
     make_record,
@@ -117,19 +118,19 @@ def fatal(error: CallFailure) -> str | None:
 
 @dataclass(frozen=True)
 class Budget:
-    """이 실행의 상한과 v0.2 전체의 상한. 쓴 돈은 물을 때마다 기록 파일에서 다시 센다."""
+    """이 실행의 상한과 이 판 전체의 상한. 쓴 돈은 물을 때마다 기록 파일에서 다시 센다."""
 
     root: Path  # 모든 실행의 폴더가 든 곳
     folder: Path  # 이 실행의 폴더
     run_limit: Decimal
 
     def spent(self) -> tuple[Decimal, Decimal]:
-        """(이 실행에 쓴 돈, v0.2 전체에 쓴 돈)"""
+        """(이 실행에 쓴 돈, 이 판 전체에 쓴 돈)"""
         return spent_in(self.folder / RECORDS_FILE), spent_usd(self.root)
 
     def refusal(self) -> str | None:
         run, total = self.spent()
-        return budget_refusal("이 실행", run, self.run_limit) or budget_refusal("v0.2 전체", total, TOTAL_LIMIT_USD)
+        return budget_refusal("이 실행", run, self.run_limit) or budget_refusal(TOTAL_NAME, total, TOTAL_LIMIT_USD)
 
 
 class Runner:
@@ -228,7 +229,7 @@ class Runner:
         run_spent, total = self._budget.spent()
         log.log(
             self._level,
-            "[%s] %s %d회차: %s, %.1f초, SQL %d번, %.4f달러 (이 실행 %.2f/%s달러, v0.2 전체 %.2f/%s달러)",
+            "[%s] %s %d회차: %s, %.1f초, SQL %d번, %.4f달러 (이 실행 %.2f/%s달러, %s %.2f/%s달러)",
             place,
             job.question.id,
             job.repeat,
@@ -238,6 +239,7 @@ class Runner:
             self._meter.spent_usd,
             run_spent,
             self._budget.run_limit,
+            TOTAL_NAME,
             total,
             TOTAL_LIMIT_USD,
         )

@@ -18,6 +18,7 @@ from statistics import NormalDist, mean, median
 from typing import Any
 
 from .. import scope
+from ..paths import RUN_VERSION
 from ..questions.spec import Question
 from ..report import KST, markdown_table
 from ..sqltool import SqlResult
@@ -299,7 +300,7 @@ def _estimate(graded: Sequence[Graded], spent_total: Decimal, total_limit: Decim
         )
     return [
         *lines,
-        f"- v0.2에 지금까지 쓴 돈은 {spent_total:.2f}달러이고 상한은 {total_limit}달러입니다.",
+        f"- {RUN_VERSION}에 지금까지 쓴 돈은 {spent_total:.2f}달러이고 상한은 {total_limit}달러입니다.",
         "",
         f"이 실행 {len(costs)}개의 평균을 그대로 곱한 것입니다. 문항마다 비용이 다르므로 실제와 다를 수 있습니다.",
     ]
@@ -443,7 +444,7 @@ def build_summary(
             "",
             (
                 "채점 코드가 아니라 답의 SQL을 읽고 손으로 붙입니다(Claude가 먼저 붙이고 작성자가 모두 확인합니다). "
-                f"원인과 까닭은 results/v0.2/{name}_causes.jsonl에 적습니다."
+                f"원인과 까닭은 results/{RUN_VERSION}/{name}_causes.jsonl에 적습니다."
             ),
         ]
     lines += ["", "## 근거 일치", ""]

@@ -3,14 +3,14 @@
     uv run python -m real_estate_qa_agent.ask "2024년 강남구 아파트 매매는 몇 건인가요?"
     uv run python -m real_estate_qa_agent.ask --trace "..."   # 실행한 SQL, 쓴 토큰과 비용도 보인다
 
-이 명령은 Claude API를 부른다. 요금이 나오고, .env의 ANTHROPIC_API_KEY가 필요하다. 질문과 SQL 결과가
+이 명령은 Claude API를 부른다. 요금이 나오고, .env의 REQA_ANTHROPIC_API_KEY가 필요하다. 질문과 SQL 결과가
 Anthropic의 API로 나간다. 공공데이터포털에는 요청하지 않는다. 질문마다 기록 한 줄이 이 PC의
-data/runs/v0.2/ask/records.jsonl에 남는다(records.py).
+data/runs/v0.3/ask/records.jsonl에 남는다(records.py).
 
 모델을 부르기 전에 확인하는 것(하나라도 어긋나면 부르지 않고 멈춘다):
 
-- 모델 키가 있고, 모델이 가격표(pricing.py)에 있다.
-- 평가 실행까지 합쳐 v0.2에 쓴 돈이 상한에서 1달러 넘게 떨어져 있다(records.budget_refusal).
+- 모델 키가 있고 환경 변수가 요청의 인증 머리를 바꾸지 않으며(model.require_key), 모델이 가격표(pricing.py)에 있다.
+- 평가 실행까지 합쳐 이 판(v0.3)에 쓴 돈이 상한에서 1달러 넘게 떨어져 있다(records.budget_refusal).
 - DB의 글자 정렬 규칙이 정한 것(내장 C.UTF-8)이다.
 - 접속한 계정이 세 표의 SELECT만 가진 읽기 전용 계정이다(role.check_agent_role).
 
@@ -32,14 +32,14 @@ from typing import Any
 import psycopg
 from langgraph.errors import GraphRecursionError
 
-from . import db, records, scope
+from . import db, paths, records, scope
 from .answer import render_answer
-from .config import load_settings
+from .config import MODEL_KEY_ENV, load_settings
 from .errors import AgentSetupError, EvaluateError, IngestError
 from .graph import OUTCOME_LABELS, Agent, AgentRun, Outcome
 from .logs import configure_logging, redact
 from .meter import Meter
-from .model import DEFAULT_MODEL, ChatModel, build_model
+from .model import DEFAULT_MODEL, ChatModel, build_model, require_key
 from .pricing import price_of
 from .report import KST
 from .role import check_agent_role
@@ -99,7 +99,8 @@ def ask_and_record(agent: Agent, meter: Meter, question: str, *, secrets: Sequen
             prompt_version=agent.prompt.version,
             prompt_sha256=agent.prompt.sha256,
         )
-        records.append_record(records.RUNS_DIR / records.ASK_RUN / records.RECORDS_FILE, record, secrets=secrets)
+        path = paths.runs_dir() / records.ASK_RUN / records.RECORDS_FILE
+        records.append_record(path, record, secrets=secrets)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -107,7 +108,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m real_estate_qa_agent.ask",
         description=(
             "서울 아파트 매매 실거래가 DB에 질문 하나를 묻는다. Claude API를 부르므로 요금이 나오고 "
-            "ANTHROPIC_API_KEY가 필요하다."
+            f"{MODEL_KEY_ENV}가 필요하다."
         ),
     )
     parser.add_argument("question", help="질문 하나(따옴표로 묶는다)")
@@ -133,11 +134,10 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
             raise AgentSetupError("질문이 비어 있습니다.")
         if len(question) > MAX_QUESTION_CHARS:
             raise AgentSetupError(f"질문이 {len(question)}자입니다. {MAX_QUESTION_CHARS}자까지 받습니다.")
-        if not settings.model_key:
-            raise AgentSetupError("ANTHROPIC_API_KEY가 없습니다. .env에 적어 주세요.")
+        require_key(settings.model_key)
         price_of(args.model)
-        spent = records.spent_usd(records.RUNS_DIR)
-        if refusal := records.budget_refusal("v0.2 전체", spent, records.TOTAL_LIMIT_USD):
+        spent = records.spent_usd(paths.runs_dir())
+        if refusal := records.budget_refusal(records.TOTAL_NAME, spent, records.TOTAL_LIMIT_USD):
             raise EvaluateError(f"{refusal}.")
         with db.connect(settings.agent_db) as conn:
             db.check_db_locale(conn)

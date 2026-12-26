@@ -137,7 +137,7 @@ def summary_of(
         add_causes(grade_all(jobs, records, rerun), causes_path("이름")),
         graded_at=("b" * 40, False),
         spent_total=Decimal("4.5"),
-        total_limit=Decimal(30),
+        total_limit=Decimal(80),
         now=NOW,
     )
 
@@ -373,7 +373,7 @@ def test_estimate_is_the_mean_times_the_number_of_runs() -> None:
     text = summary_of(questions, records)
     assert "- dev 24문항 한 번: 0.0300달러 × 24 = 0.72달러, 30.0초 × 24 = 12분" in text
     assert "- 시험 60문항 세 번: 0.0300달러 × 180 = 5.40달러, 30.0초 × 180 = 90분" in text
-    assert "v0.2에 지금까지 쓴 돈은 4.50달러이고 상한은 30달러입니다." in text
+    assert "v0.3에 지금까지 쓴 돈은 4.50달러이고 상한은 80달러입니다." in text
     assert "비용 어림" not in summary_of(questions, records, set_name="test")
 
 

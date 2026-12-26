@@ -139,7 +139,7 @@ def test_screen_shows_numbers_but_not_the_question_or_the_answer(
     replies = [ours(ai_sql("SELECT 비밀")), ours(ai_text(answer_json(answer_text="비밀 답", rows=[["비밀 값"]])))]
     bench.run(replies, jobs=make_jobs(QUESTIONS[:1], 1), tool=tool, limit="3")
     assert "[1/1] A01 1회차: 답, " in caplog.text
-    assert "SQL 1번, 0.0200달러 (이 실행 0.02/3달러, v0.2 전체 0.02/30달러)" in caplog.text
+    assert "SQL 1번, 0.0200달러 (이 실행 0.02/3달러, v0.3 전체 0.02/80달러)" in caplog.text
     assert "질문 글" not in caplog.text and "비밀" not in caplog.text
 
 
@@ -178,12 +178,34 @@ def test_started_question_runs_to_its_end(bench: Bench) -> None:
 
 
 def test_total_limit_counts_every_run_and_ask(bench: Bench) -> None:
-    for name, cost in (("pilot", 20.0), ("ask", 9.0)):
+    for name, cost in (("pilot", 70.0), ("ask", 9.0)):
         append_record(bench.root / name / "records.jsonl", {"cost_usd": cost})
     stopped = bench.run([answer()], limit="10")
-    # 29달러에서는 1달러가 남아 하나를 시작하고, 29.01달러에서 멈춘다.
-    assert stopped == "v0.2 전체의 상한 30달러까지 1달러가 남지 않았습니다(쓴 돈 29.01달러)"
+    # 79달러에서는 1달러가 남아 하나를 시작하고, 79.01달러에서 멈춘다.
+    assert stopped == "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.01달러)"
     assert len(bench.records) == 1
+
+
+def test_limit_of_the_run_is_checked_before_a_retry_too(bench: Bench) -> None:
+    """오류로 끝난 문항을 다시 묻는 단계에서도 물을 때마다 상한을 본다. 첫 시도에서만 보면 상한을 넘겨 묻는다."""
+    dollar, half = fake_usage(250_000, 0), fake_usage(125_000, 0)
+    stopped = bench.run([api_error(), answer(dollar), answer(dollar), answer(half), answer()], limit="3")
+    # 첫 바퀴에 2.5달러를 써서 0.5달러만 남았다. 오류로 끝난 A01을 다시 묻지 않고 멈춘다.
+    assert stopped == "이 실행의 상한 3달러까지 1달러가 남지 않았습니다(쓴 돈 2.50달러)"
+    assert bench.places == [("A01", 1, 1), ("A02", 1, 1), ("B01", 1, 1), ("D01", 1, 1)]
+    assert len(bench.model.calls) == 4  # 다섯째 응답은 쓰이지 않았다
+    # 상한을 올려 같은 실행을 다시 돌리면 남은 재시도만 한다.
+    assert bench.run([answer()], limit="9") is None
+    assert bench.places[4:] == [("A01", 1, 2)]
+
+
+def test_limit_of_the_version_is_checked_before_a_retry_too(bench: Bench) -> None:
+    append_record(bench.root / "ask" / "records.jsonl", {"cost_usd": 78.99})
+    stopped = bench.run([api_error(), answer(), answer(), answer()], jobs=make_jobs(QUESTIONS[:3], 1), limit="10")
+    # 78.99 → 79.00 → 79.01달러. 다시 묻기 전에 0.99달러만 남았다.
+    assert stopped == "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.01달러)"
+    assert bench.places == [("A01", 1, 1), ("A02", 1, 1), ("B01", 1, 1)]
+    assert len(bench.model.calls) == 3
 
 
 # ---- 지나가는 오류
@@ -269,6 +291,17 @@ def test_answer_from_another_model_stops_the_run(bench: Bench) -> None:
     assert attempts(bench.records) == {} and bench.records[0]["cost_usd"] > 0
 
 
+def test_answer_from_another_model_is_not_counted_as_a_try(bench: Bench) -> None:
+    """다른 모델이 답한 기록은 그 문항의 시도로 세지 않는다. 그 앞에서 끝난 문항은 그대로 센다."""
+    stopped = bench.run([answer(), ai_answer()])
+    assert stopped == f"요청한 모델은 {DEFAULT_MODEL}인데 fake-model-for-tests이(가) 답했습니다"
+    assert bench.records[-1]["halt"]["voids"] == 1
+    assert set(attempts(bench.records)) == {("A01", 1)}
+    # 까닭을 없애고 다시 돌리면 걸린 문항부터 처음 시도로 묻는다.
+    assert bench.run([answer(), answer(), answer()]) is None
+    assert bench.places == [("A01", 1, 1), ("A02", 1, 1), ("A02", 1, 1), ("B01", 1, 1), ("D01", 1, 1)]
+
+
 class Breaking(FakeSqlTool):
     """SQL을 돌리려 하면 정해 둔 예외를 내는 도구."""
 
@@ -295,6 +328,34 @@ def test_ctrl_c_stops_the_run_and_keeps_what_was_spent(bench: Bench) -> None:
     broken = Breaking(KeyboardInterrupt())
     assert bench.run([ours(ai_sql("SELECT 1"))], tool=broken) == "사람이 멈췄습니다(Ctrl+C)"
     assert bench.records[0]["cost_usd"] == 0.01 and attempts(bench.records) == {}
+
+
+def halting_retry(kind: str) -> tuple[AIMessage | BaseException, Any, str]:
+    """다시 묻는 단계에서 실행 전체를 멈추게 하는 응답, 그때 쓸 SQL 도구, 멈춘 까닭의 앞머리."""
+    if kind == "모델 키":
+        return api_error(401, "invalid x-api-key"), None, "모델 키가 맞지 않습니다(401): APIStatusError"
+    if kind == "다른 모델":
+        return ai_answer(), None, f"요청한 모델은 {DEFAULT_MODEL}인데"
+    if kind == "Ctrl+C":
+        return ours(ai_sql("SELECT 1")), Breaking(KeyboardInterrupt()), "사람이 멈췄습니다(Ctrl+C)"
+    lost = Breaking(psycopg.OperationalError("가짜 연결 끊김\n"))
+    return ours(ai_sql("SELECT 1")), lost, "DB 연결이 끊겼습니다: 가짜 연결 끊김"
+
+
+@pytest.mark.parametrize("kind", ["모델 키", "다른 모델", "Ctrl+C", "DB 끊김"])
+def test_stop_during_the_retries_stops_the_run(bench: Bench, kind: str) -> None:
+    """오류를 다시 묻는 단계에서 온 멈춤도 실행 전체를 멈춘다. 무시하면 같은 일을 겪을 다음 문항으로 넘어간다."""
+    reply, tool, why = halting_retry(kind)
+    # 첫 바퀴에서 A01과 A02가 오류로 끝난다. 다시 묻는 단계의 첫 문항(A01)에서 멈춤이 온다.
+    stopped = bench.run([api_error(), api_error(), answer(), answer(), reply, answer()], tool=tool)
+    assert stopped is not None and stopped.startswith(why)
+    assert bench.places == [("A01", 1, 1), ("A02", 1, 1), ("B01", 1, 1), ("D01", 1, 1), ("A01", 1, 2)]
+    assert bench.records[-1]["halt"]["voids"] == 1
+    assert len(bench.model.calls) == 5  # A02는 다시 묻지 않았다
+    # 멈춤에 걸린 재시도는 시도로 세지 않는다. 까닭을 없애고 다시 돌리면 두 문항을 모두 다시 묻는다.
+    assert [len(tries) for tries in attempts(bench.records).values()] == [1, 1, 1, 1]
+    assert bench.run([answer(), answer()]) is None
+    assert bench.places[5:] == [("A01", 1, 2), ("A02", 1, 2)]
 
 
 def test_bug_is_raised_after_it_is_recorded(bench: Bench) -> None:

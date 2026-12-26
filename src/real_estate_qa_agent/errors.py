@@ -11,6 +11,10 @@ class IngestError(Exception):
     """이 패키지가 내는 오류의 바탕."""
 
 
+class RepoRootError(IngestError):
+    """저장소 맨 위 폴더를 찾지 못했다. 편집 가능한 설치가 아닌 곳에서 돌린 경우다(paths.py)."""
+
+
 class ApiError(IngestError):
     """API가 오류를 돌려주었거나 응답을 받지 못했다."""
 

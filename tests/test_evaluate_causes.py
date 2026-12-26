@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from real_estate_qa_agent.errors import EvaluateError
-from real_estate_qa_agent.evaluate.causes import CAUSES, CAUSES_DIR, read_causes
+from real_estate_qa_agent.evaluate.causes import CAUSES, causes_path, read_causes
 
 WRONG = {("A01", 1), ("A01", 2), ("B01", 3)}
 
@@ -39,9 +39,9 @@ def test_decided_causes_and_their_order() -> None:
     )
 
 
-def test_causes_are_read_from_the_results_folder_of_the_repository() -> None:
-    """명령을 어느 폴더에서 돌려도 같은 파일을 읽는다. 다른 시험은 임시 폴더로 바꿔 돌므로(conftest.py) 여기서 본다."""
-    assert CAUSES_DIR == Path(__file__).resolve().parents[1] / "results" / "v0.2"
+def test_causes_are_read_from_the_results_folder_of_this_version(causes_dir: Path) -> None:
+    """이 판의 결과 폴더(paths.results_dir)에서 실행 이름으로 찾는다. 그 폴더가 저장소의 어디인지는 tests/test_paths.py가 본다."""
+    assert causes_path("dev-1") == causes_dir / "dev-1_causes.jsonl"
 
 
 def test_run_without_a_file_has_no_causes(tmp_path: Path) -> None:

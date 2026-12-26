@@ -3,7 +3,7 @@
 v0.1은 실거래가 적재다.
 - fetch: 공공데이터포털 API에서 (지역코드, 계약월) 단위로 받아 data/raw/에 저장한다.
 - load: data/raw/의 원본을 읽어 PostgreSQL에 단위째 바꿔 넣는다.
-- report: DB를 요약 SQL로 세어 결과 파일(results/v0.1/load_summary.md)을 쓴다.
+- report: DB를 요약 SQL로 세어 --out에 적은 결과 파일을 쓴다(v0.1의 결과는 results/v0.1/load_summary.md).
 
 v0.2는 그 DB에 SQL을 실행해 거래 질문에 답하는 에이전트다.
 - role: 에이전트가 쓰는 읽기 전용 DB 계정을 만들고 확인한다.

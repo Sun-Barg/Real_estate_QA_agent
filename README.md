@@ -45,7 +45,7 @@
 
 - `fetch`: API에서 (지역코드, 계약월) 단위로 받아 `data/raw/`에 저장합니다. 저장된 단위는 다시 요청하지 않습니다. 한 번 실행에 보낼 요청 수 상한은 `--max-requests`로 바꿀 수 있습니다(기본 9,000).
 - `load`: `data/raw/`의 저장본을 읽어 단위마다 그 단위의 행을 모두 지우고 새로 넣습니다. 같은 단위를 몇 번 넣어도 한 벌만 남습니다. 네트워크와 인증키를 쓰지 않습니다.
-- `report`: DB를 요약 SQL로 세어 결과 파일(`results/v0.1/load_summary.md`)을 씁니다. 쿼리 원문과 결과 표가 함께 들어갑니다.
+- `report`: DB를 요약 SQL로 세어 `--out`에 적은 파일에 씁니다. 쿼리 원문과 결과 표가 함께 들어갑니다. v0.1에서 쓴 결과 파일이 `results/v0.1/load_summary.md`입니다.
 
 받기와 넣기를 나눈 것은 넣는 쪽(XML 읽기와 형식 확인)을 고칠 때 API 트래픽을 다시 쓰지 않기 위해서입니다. 설계와 이유는 [docs/design_v0.1.md](docs/design_v0.1.md)에 있습니다.
 
@@ -86,7 +86,7 @@ docker compose exec db psql -U reqa -d reqa -f /sql/examples/03_value_shapes.sql
 ```powershell
 uv run python -m real_estate_qa_agent.ingest fetch
 uv run python -m real_estate_qa_agent.ingest load
-uv run python -m real_estate_qa_agent.report
+uv run python -m real_estate_qa_agent.report --out data/load_summary.md
 ```
 
 - `fetch`가 한도 오류로 멈추면 받은 단위는 저장되어 있으니, 한도가 풀린 뒤 같은 명령을 다시 실행하면 이어서 받습니다.
@@ -94,7 +94,9 @@ uv run python -m real_estate_qa_agent.report
 - 스키마가 바뀐 뒤 옛 데이터베이스를 쓰면 `load`와 `report`가 멈추고 할 일을 알려 줍니다. 데이터베이스의 행은 모두 저장본에서 다시 만들 수 있으므로, `docker compose down -v`로 지우고 `docker compose up -d --wait` 뒤 `load`를 다시 돌립니다. API에 다시 요청하지 않습니다.
 - 2026-12-22보다 앞서 만든 데이터베이스는 글자 정렬 규칙이 달라 `load`가 멈추고 할 일을 알려 줍니다. 위와 같이 지우고 다시 띄운 뒤 `load`를 돌립니다. 예전 규칙에서는 한글 이름이 가나다순으로 정렬되지 않았고 단지명 정렬이 느렸습니다([docs/design_v0.1.md](docs/design_v0.1.md)의 변경 기록 2026-12-22).
 - `fetch`가 오류 응답을 받으면 그 원문을 `data/raw/_errors/`에 파일로 남깁니다. 인증키는 가립니다.
+- `report`는 쓸 파일을 `--out`으로 받아야 돌고, 이미 있는 파일에는 쓰지 않고 멈춥니다. 저장소의 `results/v0.1/load_summary.md`는 v0.1을 태그할 때의 결과여서, 다시 돌린 결과가 그 파일을 덮어쓰지 않게 했습니다. 위 명령은 저장소에 올리지 않는 `data/` 아래에 씁니다.
 - Windows PowerShell 5.1에서는 psql 출력의 한글이 깨져 보일 수 있습니다. 결과를 파일로 남길 때는 UTF-8로 쓰는 `report`를 쓰세요.
+- 명령은 저장소의 어느 폴더에서 돌려도 `.env`, `data/`, `questions/`, `sql/examples/`를 저장소 맨 위에서 찾습니다. 명령줄에 적은 경로(`--out` 등)만 명령을 돌린 폴더를 기준으로 읽습니다. `.env`의 `RAW_DIR`에 상대 경로를 적으면 저장소 맨 위를 기준으로 읽습니다.
 
 예시 SQL은 [sql/examples/](sql/examples/)에 있습니다. `01_monthly_trades_by_gu.sql`(구별·계약월별 거래 건수와 거래금액 중앙값)은 결과가 2,050행이라 결과 파일에 넣지 않았습니다.
 
@@ -137,7 +139,7 @@ uv run python -m real_estate_qa_agent.report
 ```powershell
 # .env에 REQA_AGENT_PASSWORD를 적은 뒤
 uv run python -m real_estate_qa_agent.role
-# .env에 ANTHROPIC_API_KEY를 적은 뒤. 요금이 나오는 명령입니다
+# .env에 REQA_ANTHROPIC_API_KEY를 적은 뒤. 요금이 나오는 명령입니다
 uv run python -m real_estate_qa_agent.ask "2024년 강남구 아파트 매매는 몇 건인가요?"
 ```
 
@@ -160,13 +162,13 @@ uv run python -m real_estate_qa_agent.evaluate run pilot --set pilot --max-usd 3
 uv run python -m real_estate_qa_agent.evaluate grade pilot                         # 기록을 채점해 요약을 쓴다
 ```
 
-- `run`은 그 실행에 쓸 돈의 상한(`--max-usd`)을 적어야 시작합니다. 지금까지의 기록에 적힌 비용을 모두 더해 30달러에 가까워져도 멈춥니다. 상한은 문항을 시작하기 전에만 보므로 문항 하나만큼 넘을 수 있습니다. 비용은 응답의 토큰 수에 공식 가격표를 곱한 값이고 청구서가 아닙니다.
-- 기록과 채점 결과는 `data/runs/v0.2/<실행 이름>/`에 남고 저장소에 올리지 않습니다. 시험 문항의 채점 결과만 `grade`의 `--out`으로 [results/v0.2/](results/v0.2/)에 넣었습니다. 멈춘 실행은 같은 명령을 다시 돌리면 남은 문항부터 잇습니다.
+- `run`은 그 실행에 쓸 돈의 상한(`--max-usd`)을 적어야 시작합니다. 지금까지의 기록(`data/runs/v0.3/`)에 적힌 비용을 모두 더해 80달러에 가까워져도 멈춥니다. v0.2 때의 기록(`data/runs/v0.2/`)과 상한 30달러는 따로이고 지금 코드는 세지 않습니다. 상한은 문항을 시작하기 전에만 보므로 문항 하나만큼 넘을 수 있습니다. 비용은 응답의 토큰 수에 공식 가격표를 곱한 값이고 청구서가 아닙니다.
+- 기록과 채점 결과는 `data/runs/v0.3/<실행 이름>/`에 남고 저장소에 올리지 않습니다. v0.2 때는 `data/runs/v0.2/` 아래에 남겼고, 시험 문항의 채점 결과만 `grade`의 `--out`으로 [results/v0.2/](results/v0.2/)에 넣었습니다. 실행 이름으로 `ask`와 `lost`(코드가 쓰는 폴더 이름), Windows가 폴더 이름으로 받지 않는 이름(`con`, `nul` 같은 장치 이름과 끝이 점인 이름)은 쓸 수 없습니다. 멈춘 실행은 같은 명령을 다시 돌리면 남은 문항부터 잇습니다.
 
 `ask`를 돌리기 전에 알아 둘 것:
 
-- Claude API를 부르므로 자기 API 키가 필요하고 요금이 나옵니다. 질문 하나에 모델 요청이 일곱 번까지 갈 수 있습니다.
-- 질문마다 기록이 `data/runs/v0.2/ask/`에 남습니다. 평가 실행까지 더한 비용이 30달러에 가까우면 모델을 부르지 않고 멈춥니다.
+- Claude API를 부르므로 자기 API 키가 필요하고 요금이 나옵니다. 질문 하나에 모델 요청이 일곱 번까지 갈 수 있습니다. 키는 `REQA_ANTHROPIC_API_KEY`라는 이름으로만 읽습니다. 다른 과제가 쓰는 `ANTHROPIC_API_KEY`는 터미널에 있어도 읽지 않습니다(태그 `v0.2`의 코드는 `ANTHROPIC_API_KEY`를 읽었습니다). 환경 변수 `ANTHROPIC_CUSTOM_HEADERS`가 있으면 `ask`와 `evaluate run`은 시작하지 않습니다.
+- 질문마다 기록이 `data/runs/v0.3/ask/`에 남습니다. 평가 실행까지 더한 비용이 80달러에 가까우면 모델을 부르지 않고 멈춥니다.
 - 질문과 SQL이 돌려준 값이 Anthropic의 API로 나갑니다. 공공데이터포털에는 요청하지 않습니다.
 - 답은 틀릴 수 있습니다. 시험 문항에서 잰 결과가 아래 '결과(v0.2)'에 있지만, 시험 문항과 다른 모양의 질문에서 얼마나 맞는지는 재지 않았습니다.
 - 아파트 매매 밖의 거래, 서울 밖, 자료의 기간 밖, 가격 예측, 사도 되는지 같은 판단, 법률·세무 판단, 사람을 찾는 질문에는 답하지 않도록 프롬프트에 적었습니다. 시험 문항에는 이렇게 답하면 안 되는 질문이 다섯 개 있었습니다. 두 모델에 세 번씩 물었고 두 모델 모두 한 번도 답하지 않았습니다. 다섯 개로는 위에 적은 것을 모두 시험하지 못했습니다.

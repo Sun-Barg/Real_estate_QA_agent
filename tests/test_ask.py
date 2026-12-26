@@ -27,7 +27,7 @@ from fake_model import (
     api_thinking,
     api_tool_use,
 )
-from fakes import FAKE_MODEL_KEY, items_for, unit_with
+from fakes import FAKE_MODEL_KEY, FAKE_OTHER_MODEL_KEY, items_for, unit_with
 from psycopg import sql
 
 from real_estate_qa_agent import ask, db, graph, scope
@@ -254,9 +254,19 @@ def refused(argv: list[str], capsys) -> str:
 
 
 def test_missing_model_key_stops_before_the_database(agent_env: AgentDb, capsys, monkeypatch) -> None:
-    monkeypatch.setenv("ANTHROPIC_API_KEY", " ")
+    monkeypatch.setenv("REQA_ANTHROPIC_API_KEY", " ")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_OTHER_MODEL_KEY)  # 옛 이름으로 적어 둔 키로 넘어가 돌지 않는다
     monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
-    assert "ANTHROPIC_API_KEY가 없습니다" in refused([QUESTION], capsys)
+    said = refused([QUESTION], capsys)
+    assert "REQA_ANTHROPIC_API_KEY가 없습니다" in said and FAKE_OTHER_MODEL_KEY not in said
+
+
+def test_headers_from_the_environment_stop_before_the_database(agent_env: AgentDb, capsys, monkeypatch) -> None:
+    """SDK가 요청 머리에 더하는 환경 변수가 있으면 이 과제의 키 대신 그 값이 나갈 수 있다(model.require_key)."""
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Authorization: Bearer {FAKE_OTHER_MODEL_KEY}")
+    monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
+    said = refused([QUESTION], capsys)
+    assert "환경 변수 ANTHROPIC_CUSTOM_HEADERS가 있습니다" in said and FAKE_OTHER_MODEL_KEY not in said
 
 
 def test_model_without_a_price_is_refused(agent_env: AgentDb, capsys) -> None:
@@ -265,10 +275,10 @@ def test_model_without_a_price_is_refused(agent_env: AgentDb, capsys) -> None:
 
 def test_spent_limit_of_the_version_is_refused(agent_env: AgentDb, runs_dir: Path, capsys) -> None:
     """평가 실행에 쓴 돈까지 더한다."""
-    append_record(runs_dir / "test" / "records.jsonl", {"cost_usd": 28.0})
+    append_record(runs_dir / "test" / "records.jsonl", {"cost_usd": 78.0})
     append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 1.5})
     said = refused([QUESTION], capsys)
-    assert "v0.2 전체의 상한 30달러까지 1달러가 남지 않았습니다(쓴 돈 29.50달러)." in said
+    assert "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.50달러)." in said
     assert len(read_records(runs_dir / "ask" / "records.jsonl")) == 1  # 부르지 않았으면 기록도 없다
 
 

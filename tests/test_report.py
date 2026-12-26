@@ -123,3 +123,66 @@ def test_report_refuses_old_table(conn: psycopg.Connection) -> None:
     conn.execute("ALTER TABLE apt_trade RENAME COLUMN cdeal_day TO cdeal_day_raw")
     with pytest.raises(SchemaMismatchError, match="cdeal_day"):
         report.build_report(conn, REPORT_PATHS, now=NOW)
+
+
+# ---- 명령줄
+
+
+@pytest.fixture
+def empty_db(db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """표만 있는 임시 스키마. 명령이 여는 연결도 그 스키마를 보게 한다(PGOPTIONS는 libpq가 읽는 변수다)."""
+    db.ensure_schema(db_conn, SEOUL_GU)
+    schema = db_conn.execute("SELECT current_schema()").fetchone()[0]
+    monkeypatch.setenv("PGOPTIONS", f"-c search_path={schema}")
+
+
+def test_command_needs_the_file_to_write() -> None:
+    """v0.2까지는 적지 않으면 results/v0.1/load_summary.md(태그 v0.1의 숫자를 낸 파일)에 덮어썼다."""
+    with pytest.raises(SystemExit) as caught:
+        report.main([])
+    assert caught.value.code == 2
+
+
+def test_command_writes_a_new_file_wherever_it_runs(
+    empty_db: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQL 폴더는 저장소 맨 위에서 찾는다. --out에 적어 준 상대 경로는 명령을 돌린 폴더에서 읽는다."""
+    monkeypatch.chdir(tmp_path)
+    assert report.main(["--out", "new/load_summary.md"]) == 0
+    text = (tmp_path / "new" / "load_summary.md").read_text(encoding="utf-8")
+    assert text.startswith("# 적재 결과\n") and all(f"## {name}\n" in text for name in report.REPORT_SQL)
+
+
+def test_command_does_not_overwrite_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """있는 결과 파일은 어느 판의 숫자를 낸 근거일 수 있다. DB를 세기 전에 보고 멈춘다."""
+    out = tmp_path / "load_summary.md"
+    out.write_text("앞서 쓴 결과", encoding="utf-8")
+    monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
+    assert report.main(["--out", str(out)]) == 1
+    assert "이미 있는 파일입니다" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == "앞서 쓴 결과"
+
+
+def test_file_that_appears_while_counting_is_not_overwritten(
+    empty_db: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    out = tmp_path / "load_summary.md"
+
+    def slow(conn: psycopg.Connection, sql_paths: list[Path], *, now: datetime) -> str:
+        out.write_text("세는 사이에 다른 창이 쓴 결과", encoding="utf-8")
+        return "새 결과"
+
+    monkeypatch.setattr(report, "build_report", slow)
+    assert report.main(["--out", str(out)]) == 1
+    assert "이미 있는 파일입니다" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == "세는 사이에 다른 창이 쓴 결과"
+
+
+def test_sql_folder_given_on_the_command_line_must_hold_the_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
+    assert report.main(["--out", "load_summary.md", "--sql-dir", "nowhere"]) == 1
+    assert "SQL 파일을 찾지 못했습니다: nowhere/" in capsys.readouterr().err
+    assert not (tmp_path / "load_summary.md").exists()

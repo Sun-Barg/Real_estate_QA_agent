@@ -18,8 +18,8 @@ from real_estate_qa_agent.meter import Meter
 from real_estate_qa_agent.model import DEFAULT_MODEL
 from real_estate_qa_agent.records import (
     RESERVE_USD,
-    RUNS_DIR,  # 이 파일을 읽을 때의 값이다. 시험이 도는 동안에는 conftest가 records.RUNS_DIR을 임시 폴더로 바꾼다
     TOTAL_LIMIT_USD,
+    TOTAL_NAME,
     append_record,
     budget_refusal,
     make_record,
@@ -50,13 +50,11 @@ def asked() -> tuple[AgentRun, Meter]:
 
 
 def test_decided_limits() -> None:
-    """결정 10의 상한과 2026-12-22에 정한 것 3의 남겨 둘 돈. 바꾸면 실행 조건이 바뀌므로 여기에도 적어 둔다."""
-    assert (TOTAL_LIMIT_USD, RESERVE_USD) == (30, 1)
+    """v0.3 결정 13의 상한(v0.2의 30달러와 따로 센다)과 2026-12-22에 정한 것 3의 남겨 둘 돈.
 
-
-def test_ledger_stays_in_the_repository_whatever_folder_the_command_runs_in() -> None:
-    """상대 경로면 다른 폴더에서 돌린 명령이 장부를 따로 만들고, 거기에 쓴 돈이 상한에서 빠진다."""
-    assert RUNS_DIR == Path(__file__).resolve().parents[1] / "data" / "runs" / "v0.2"
+    바꾸면 실행 조건이 바뀌므로 여기에도 적어 둔다. 장부의 자리는 tests/test_paths.py가 본다.
+    """
+    assert (TOTAL_LIMIT_USD, RESERVE_USD, TOTAL_NAME) == (80, 1, "v0.3 전체")
 
 
 def test_record_holds_the_whole_run() -> None:

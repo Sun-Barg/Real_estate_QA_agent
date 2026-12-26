@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import ntpath
 import re
 import sys
 from collections.abc import Sequence
@@ -14,14 +15,14 @@ from pathlib import Path
 
 import psycopg
 
-from .. import db, records, scope
+from .. import db, paths, records, scope
 from ..ask import ModelFactory
 from ..config import Settings, load_settings
-from ..errors import AgentSetupError, EvaluateError, IngestError
+from ..errors import EvaluateError, IngestError
 from ..graph import Agent
 from ..logs import configure_logging
 from ..meter import Meter
-from ..model import DEFAULT_MODEL, build_model
+from ..model import DEFAULT_MODEL, build_model, require_key
 from ..pricing import price_of
 from ..prompt import load_prompt
 from ..questions import QUESTIONS_DIR, SPLITS, questions_path
@@ -42,6 +43,8 @@ log = logging.getLogger("real_estate_qa_agent")
 GRADES_FILE = "grades.jsonl"
 SUMMARY_FILE = "summary.md"
 _RUN_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+# 평가 실행이 아닌 것이 쓰는 기록 폴더의 이름
+_TAKEN_NAMES = (records.ASK_RUN, records.LOST_RUN)
 # Anthropic 키의 앞부분. .env의 키가 아닌 다른 키가 섞여도 알아보려는 것이다.
 _KEY_SHAPE = re.compile(r"sk-ant-[A-Za-z0-9_-]{4}")
 
@@ -69,7 +72,8 @@ def _confirm_grader(tool: SqlTool, questions: Sequence[Question]) -> None:
 
 
 def _check(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
-    questions = [q for split in SPLITS for q in load_questions(questions_path(QUESTIONS_DIR, split))]
+    folder = paths.from_root(QUESTIONS_DIR)
+    questions = [q for split in SPLITS for q in load_questions(questions_path(folder, split))]
     tool = SqlTool(conn)
     _confirm_answers(tool, questions)
     log.info("%d문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다.", len(questions))
@@ -78,10 +82,10 @@ def _check(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
 
 
 def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
-    path = questions_path(QUESTIONS_DIR, SETS[args.set])
+    path = questions_path(paths.from_root(QUESTIONS_DIR), SETS[args.set])
     questions = pick(args.set, load_questions(path))
     repeats = args.repeats or REPEATS[args.set]
-    limits, folder = SqlLimits(), records.RUNS_DIR / args.name
+    limits, folder = SqlLimits(), paths.runs_dir() / args.name
     conditions = build_conditions(
         set_name=args.set,
         questions_file=path,
@@ -95,11 +99,11 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
     )
     open_run(folder, conditions)
     tool, jobs = SqlTool(conn, limits), make_jobs(questions, repeats)
-    budget = Budget(root=records.RUNS_DIR, folder=folder, run_limit=args.max_usd)
+    budget = Budget(root=paths.runs_dir(), folder=folder, run_limit=args.max_usd)
     fresh, failed_once = remaining(jobs, records.read_records(folder / records.RECORDS_FILE))
     spent, total = budget.spent()
     log.info(
-        "실행 %s: %s 세트 %d문항 × %d회 = %d번, 남은 것 %d번. 쓴 돈은 이 실행 %.2f/%s달러, v0.2 전체 %.2f/%s달러.",
+        "실행 %s: %s 세트 %d문항 × %d회 = %d번, 남은 것 %d번. 쓴 돈은 이 실행 %.2f/%s달러, %s %.2f/%s달러.",
         args.name,
         args.set,
         len(questions),
@@ -108,6 +112,7 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
         len(fresh) + len(failed_once),
         spent,
         args.max_usd,
+        records.TOTAL_NAME,
         total,
         records.TOTAL_LIMIT_USD,
     )
@@ -131,10 +136,10 @@ def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection)
 
 
 def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
-    folder = records.RUNS_DIR / args.name
+    folder = paths.runs_dir() / args.name
     conditions = read_conditions(folder)
     same = conditions["same"]
-    path = questions_path(QUESTIONS_DIR, SETS[same["set"]])
+    path = questions_path(paths.from_root(QUESTIONS_DIR), SETS[same["set"]])
     if questions_sha256(path) != same["questions_sha256"]:
         raise EvaluateError(f"{path.as_posix()}이(가) 이 실행을 시작할 때의 파일과 다릅니다. 채점하지 않습니다.")
     found = records.read_records(folder / records.RECORDS_FILE)
@@ -154,7 +159,7 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
         graded,
         # 채점하는 코드가 어느 커밋의 것인지 적으려는 것이다. 앞서 쓴 채점 결과와 원인 파일은 코드가 아니다.
         graded_at=git_state(outside="results"),
-        spent_total=records.spent_usd(records.RUNS_DIR),
+        spent_total=records.spent_usd(paths.runs_dir()),
         total_limit=records.TOTAL_LIMIT_USD,
         now=datetime.now(KST),
     )
@@ -179,9 +184,17 @@ def _grade(args: argparse.Namespace, settings: Settings, conn: psycopg.Connectio
 
 
 def _run_name(text: str) -> str:
-    if not _RUN_NAME.fullmatch(text) or text == records.ASK_RUN:
+    """실행 이름은 기록 폴더의 이름이 된다. 다른 것이 쓰는 폴더나 Windows에서 다른 이름이 되는 폴더는 받지 않는다.
+
+    - ask와 lost는 ask의 기록과, 깨져서 뺀 줄에 쓴 돈을 적는 폴더다. 그 이름으로 돌리면 기록이 섞인다.
+    - Windows는 con, prn, aux, nul, com1 ~ com9, lpt1 ~ lpt9를 장치 이름으로 쓴다(nul.1처럼 점 뒤에 무엇을 붙여도
+      같다). 점으로 끝나는 이름은 점을 떼고 만들어서 dev.와 dev가 한 폴더가 된다. 다른 운영체제에서도 똑같이 막아
+      같은 이름이 어디서나 같은 폴더를 가리키게 한다. 판별은 표준 라이브러리의 ntpath.isreserved(Python 3.13)가 한다.
+    """
+    if not _RUN_NAME.fullmatch(text) or text in _TAKEN_NAMES or ntpath.isreserved(text):
         raise argparse.ArgumentTypeError(
-            f"실행 이름은 소문자, 숫자, 점, 밑줄, 붙임표로 적고 {records.ASK_RUN}는 쓸 수 없습니다: {text!r}"
+            "실행 이름은 소문자, 숫자, 점, 밑줄, 붙임표로 적습니다. "
+            f"{', '.join(_TAKEN_NAMES)}, Windows의 장치 이름(con, nul, com1 등), 점으로 끝나는 이름은 쓸 수 없습니다: {text!r}"
         )
     return text
 
@@ -234,8 +247,7 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
     configure_logging((settings.model_key, settings.agent_db.password, settings.db.password, settings.service_key))
     try:
         if args.command == "run":
-            if not settings.model_key:
-                raise AgentSetupError("ANTHROPIC_API_KEY가 없습니다. .env에 적어 주세요.")
+            require_key(settings.model_key)
             price_of(args.model)
         with db.connect(settings.agent_db) as conn:
             db.check_db_locale(conn)

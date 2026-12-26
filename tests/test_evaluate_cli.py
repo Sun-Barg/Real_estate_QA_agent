@@ -1,6 +1,6 @@
 """평가의 명령줄 시험: run, grade, check를 실제 DB와 가짜 모델로 끝까지 돌린다.
 
-문항 파일은 임시 폴더에 쓴 작은 세트(fake_set.py)다. 저장소의 questions/v0.2/는 읽지 않는다.
+문항 파일은 임시 폴더에 쓴 작은 세트(fake_set.py)다. 저장소의 questions/ 아래는 읽지 않는다.
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ import httpx2
 import pytest
 from conftest import AgentDb
 from fake_set import small_set
-from fakes import FAKE_KEY, FAKE_MODEL_KEY
+from fakes import FAKE_KEY, FAKE_MODEL_KEY, FAKE_OTHER_MODEL_KEY
 from langchain_core.messages import AIMessage
 from psycopg import sql
 
-from real_estate_qa_agent import db, scope
+from real_estate_qa_agent import db, paths, scope
 from real_estate_qa_agent.evaluate import __main__ as cli
 from real_estate_qa_agent.evaluate import conditions
 from real_estate_qa_agent.evaluate.selfcheck import ScriptModel, make_trials
@@ -118,7 +118,7 @@ def test_run_then_grade(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixtu
     assert summary.startswith("# 평가 결과: dev-1\n") and "| **앞 다섯 범주 합** | 4 | 4 | 100.0% | 0 |" in summary
     assert f"- 실행한 커밋: {'a' * 40}\n- 채점한 커밋: {'b' * 40}\n" in summary
     assert "이 실행에 쓴 돈은 모두 0.1100달러입니다" in summary
-    assert "v0.2에 지금까지 쓴 돈은 1.61달러이고 상한은 30달러입니다." in summary  # ask에 쓴 1.5달러까지
+    assert "v0.3에 지금까지 쓴 돈은 1.61달러이고 상한은 80달러입니다." in summary  # ask에 쓴 1.5달러까지
 
 
 def test_screen_never_shows_a_question_or_an_answer(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -142,7 +142,7 @@ def test_same_command_picks_up_where_it_stopped(
     capsys.readouterr()
     again = Factory()
     assert cli.main(RUN, model_factory=again) == 0
-    assert "남은 것 5번. 쓴 돈은 이 실행 0.03/5달러, v0.2 전체 0.03/30달러" in capsys.readouterr().err
+    assert "남은 것 5번. 쓴 돈은 이 실행 0.03/5달러, v0.3 전체 0.03/80달러" in capsys.readouterr().err
     assert again.model.requests == 9  # 남은 다섯 문항: SQL을 쓰는 넷은 두 번, F01은 한 번
     done = Factory()
     assert cli.main(RUN, model_factory=done) == 0
@@ -182,10 +182,10 @@ def test_limit_of_the_run_is_what_the_command_says(bench: Path, capsys: pytest.C
 
 
 def test_money_spent_elsewhere_counts(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 29.5})
+    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 79.5})
     factory = Factory()
     assert cli.main(RUN, model_factory=factory) == 1
-    assert "v0.2 전체의 상한 30달러까지 1달러가 남지 않았습니다(쓴 돈 29.50달러)" in capsys.readouterr().err
+    assert "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.50달러)" in capsys.readouterr().err
     assert factory.model.requests == 0
 
 
@@ -227,8 +227,21 @@ def test_key_and_price_are_checked_before_the_database(
 ) -> None:
     monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
     assert "claude-unknown-9의 가격이 가격표" in refused([*RUN, "--model", "claude-unknown-9"], capsys)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", " ")
-    assert "ANTHROPIC_API_KEY가 없습니다" in refused(RUN, capsys)
+    monkeypatch.setenv("REQA_ANTHROPIC_API_KEY", " ")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_OTHER_MODEL_KEY)  # 옛 이름으로 적어 둔 키로 넘어가 돌지 않는다
+    said = refused(RUN, capsys)
+    assert "REQA_ANTHROPIC_API_KEY가 없습니다" in said and FAKE_OTHER_MODEL_KEY not in said
+
+
+def test_headers_from_the_environment_stop_the_run_before_the_database(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SDK가 요청 머리에 더하는 환경 변수가 있으면 이 과제의 키 대신 그 값이 나갈 수 있다(model.require_key)."""
+    monkeypatch.setenv("POSTGRES_PORT", "1")  # DB에 닿기 전에 멈추므로 이 값은 쓰이지 않는다
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Authorization: Bearer {FAKE_OTHER_MODEL_KEY}")
+    said = refused(RUN, capsys)
+    assert "환경 변수 ANTHROPIC_CUSTOM_HEADERS가 있습니다" in said and FAKE_OTHER_MODEL_KEY not in said
+    assert not runs_dir.exists()
 
 
 def test_database_with_another_scope_is_refused(
@@ -315,6 +328,15 @@ def test_test_set_with_uncommitted_changes_is_refused(
         ["run", "dev-1", "--set", "dev", "--max-usd", "3", "--repeats", "1.5"],
         ["run", "dev-1", "--set", "all", "--max-usd", "3"],
         ["grade", "ask"],
+        ["run", "lost", "--set", "dev", "--max-usd", "3"],  # 깨진 줄에 쓴 돈을 적어 두는 폴더다(CLAUDE.md)
+        ["grade", "lost"],
+        ["run", "con", "--set", "dev", "--max-usd", "3"],  # Windows의 장치 이름. 이 이름으로는 폴더가 생기지 않는다
+        ["run", "nul.1", "--set", "dev", "--max-usd", "3"],  # 점 뒤에 무엇이 붙어도 장치 이름이다
+        ["run", "com1", "--set", "dev", "--max-usd", "3"],
+        ["run", "lpt9.dev", "--set", "dev", "--max-usd", "3"],
+        ["grade", "aux"],
+        ["run", "dev-1.", "--set", "dev", "--max-usd", "3"],  # Windows는 끝의 점을 떼어 dev-1과 같은 폴더로 만든다
+        ["run", "..", "--set", "dev", "--max-usd", "3"],
         [],
     ],
 )
@@ -322,6 +344,25 @@ def test_malformed_commands_are_refused(argv: list[str], runs_dir: Path) -> None
     with pytest.raises(SystemExit) as caught:
         cli.main(argv, model_factory=Factory())
     assert caught.value.code == 2 and not runs_dir.exists()
+
+
+def test_questions_are_looked_for_in_the_repository_wherever_the_command_runs(
+    bench: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """문항 폴더는 저장소 맨 위에서 구한다(paths.from_root). 명령을 돌린 폴더에서 찾으면 다른 폴더에서는 파일이 없다."""
+    monkeypatch.setattr(cli, "QUESTIONS_DIR", bench.relative_to(tmp_path))  # 코드에 적힌 것처럼 상대 경로다
+    monkeypatch.setattr(paths, "from_root", lambda path: tmp_path / path)  # tmp_path를 저장소 맨 위로 삼는다
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    assert cli.main(["check"]) == 0
+    assert cli.main(RUN, model_factory=Factory()) == 0
+    assert cli.main(["grade", "dev-1"]) == 0
+
+
+@pytest.mark.parametrize("name", ["pilot", "dev-3", "v0.3_test", "v02-dev.1", "com10", "console", "asks", "lost-1"])
+def test_ordinary_run_names_are_accepted(name: str) -> None:
+    """막는 것은 정확히 그 이름일 때뿐이다. 장치 이름은 Python의 ntpath.isreserved로 본다(3.13)."""
+    assert cli._run_name(name) == name
 
 
 # ---- 채점을 못 하는 경우와 쓰지 않는 경우
@@ -431,7 +472,7 @@ def test_causes_written_by_hand_are_read_wherever_the_results_go(
 
 
 def test_out_writes_a_copy_for_the_repository(bench: Path, runs_dir: Path, tmp_path: Path) -> None:
-    out = tmp_path / "results" / "v0.2"
+    out = tmp_path / "results" / "v0.3"
     assert cli.main(RUN, model_factory=Factory()) == 0
     assert cli.main(["grade", "dev-1", "--out", str(out)]) == 0
     assert sorted(path.name for path in out.iterdir()) == ["dev-1_grades.jsonl", "dev-1_summary.md"]
@@ -452,6 +493,27 @@ def test_results_with_a_key_in_them_are_not_written(
     said = refused(["grade", "dev-1", "--out", str(runs_dir / "out")], capsys)
     assert "인증키나 그 모양의 글이 들어 있습니다" in said and leak not in said
     assert not (runs_dir / "dev-1" / "grades.jsonl").exists() and not (runs_dir / "out").exists()
+
+
+@pytest.mark.parametrize("leak", [FAKE_MODEL_KEY, FAKE_KEY, "sk-" + "ant-" + "x" * 8])
+def test_summary_with_a_key_in_it_is_not_written(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, leak: str
+) -> None:
+    """채점 결과(grades.jsonl)에는 없고 요약에만 드는 글도 본다. 실행 전체를 멈춘 까닭이 그런 글이다."""
+    monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", FAKE_KEY)
+    folder = runs_dir / "dev-1"
+    assert cli.main(RUN, model_factory=Factory(Oracle({1: api_error(401)}))) == 1
+    assert cli.main(["grade", "dev-1"]) == 0
+    assert (folder / "grades.jsonl").read_bytes() == b""  # 시도로 센 것이 없어 채점 결과는 비어 있다
+    before = (folder / "summary.md").read_text(encoding="utf-8")
+    assert "모델 키가 맞지 않습니다(401)" in before
+    (record,) = read_records(folder / "records.jsonl")
+    record["halt"]["why"] += f" {leak}"
+    (folder / "records.jsonl").write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+    capsys.readouterr()
+    said = refused(["grade", "dev-1", "--out", str(runs_dir / "out")], capsys)
+    assert "인증키나 그 모양의 글이 들어 있습니다" in said and leak not in said
+    assert (folder / "summary.md").read_text(encoding="utf-8") == before and not (runs_dir / "out").exists()
 
 
 # ---- DB가 없을 때

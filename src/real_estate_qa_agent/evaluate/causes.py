@@ -3,7 +3,7 @@
 채점기는 답의 표가 정답과 다르다는 것까지만 안다. SQL의 어디가 달랐는지는 SQL을 읽고 붙인다(Claude가 먼저 붙이고
 작성자가 모두 확인한다). 붙인 원인은 요약에 합치기만 하고 맞고 틀림을 바꾸지 않는다.
 
-    results/v0.2/<실행 이름>_causes.jsonl    틀린 실행 하나가 한 줄이다
+    results/v0.3/<실행 이름>_causes.jsonl    틀린 실행 하나가 한 줄이다
     {"question_id": "C08", "repeat": 1, "cause": "묻지 않은 행을 함께 적음", "why": "25개 구를 모두 적었다"}
 
 원인마다의 뜻과 하나를 고르는 규칙은 docs/evaluation_v0.2.md에 있다. results/ 아래에서 손으로 쓰는 파일은 이것뿐이다.
@@ -15,11 +15,9 @@ import json
 from collections.abc import Collection
 from pathlib import Path
 
+from .. import paths
 from ..errors import EvaluateError
 from .runner import Key
-
-# 실행 기록과 달리 저장소에 올리는 파일이다. 결과를 어디에 쓰든(--out) 읽는 곳은 하나로 둔다.
-CAUSES_DIR = Path(__file__).resolve().parents[3] / "results/v0.2"
 
 # 순서에 뜻이 있다. 둘 이상을 고쳐야 정답과 같아지는 답에는 앞선 것을 붙인다.
 CAUSES = (
@@ -35,7 +33,8 @@ CAUSES = (
 
 
 def causes_path(name: str) -> Path:
-    return CAUSES_DIR / f"{name}_causes.jsonl"
+    """실행 기록과 달리 저장소에 올리는 파일이다. 결과를 어디에 쓰든(--out) 읽는 곳은 이 판의 결과 폴더 하나로 둔다."""
+    return paths.results_dir() / f"{name}_causes.jsonl"
 
 
 def _read_line(line: str, wrong: Collection[Key]) -> tuple[Key, str]:

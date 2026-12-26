@@ -1,11 +1,14 @@
 """적재 결과를 Markdown 파일 하나로 쓴다.
 
-    uv run python -m real_estate_qa_agent.report
-    uv run python -m real_estate_qa_agent.report --out results/v0.1/load_summary.md
+    uv run python -m real_estate_qa_agent.report --out results/v0.3/load_summary.md
 
 sql/examples/의 요약 SQL을 정해진 순서로 돌리고, 쿼리 원문과 결과 표를 함께 적는다. README의 숫자는
 이 파일에서 옮긴다. Windows PowerShell 5.1의 리다이렉트(>, *>)는 UTF-16으로 저장하고 psql 출력의 한글이
 깨지므로(2026-12-19 확인), 결과는 Python이 UTF-8로 직접 쓴다. 네트워크와 인증키를 쓰지 않는다.
+
+쓸 파일(--out)은 꼭 적어야 하고, 이미 있는 파일이면 쓰지 않고 멈춘다. v0.2까지는 적지 않으면
+results/v0.1/load_summary.md에 썼다. 그 파일은 태그 v0.1의 숫자를 낸 결과라서, 데이터가 달라진 DB에서 인자 없이
+돌리면 README가 가리키는 숫자의 근거가 말없이 바뀌었다.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import __version__, db
+from . import __version__, db, paths
 from .config import load_settings
 from .errors import IngestError
 from .logs import configure_logging
@@ -27,8 +30,7 @@ log = logging.getLogger("real_estate_qa_agent")
 
 # 한국 시간. 1988년 뒤로 서머타임이 없어 고정 +09:00으로 충분하고, Windows에서도 tzdata 없이 돈다.
 KST = timezone(timedelta(hours=9), "KST")
-DEFAULT_OUT = Path("results/v0.1/load_summary.md")
-DEFAULT_SQL_DIR = Path("sql/examples")
+DEFAULT_SQL_DIR = Path("sql/examples")  # 저장소 맨 위에서 읽는다
 # 결과 파일에 넣는 SQL과 그 순서. 01(구별·계약월별 건수)은 2,050행이라 넣지 않는다.
 REPORT_SQL = (
     "04_load_summary.sql",
@@ -90,10 +92,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m real_estate_qa_agent.report",
         description="DB의 적재 결과를 요약 SQL로 세어 Markdown 파일 하나로 쓴다. 네트워크를 쓰지 않는다.",
     )
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"쓸 파일 (기본 {DEFAULT_OUT.as_posix()})")
-    parser.add_argument(
-        "--sql-dir", type=Path, default=DEFAULT_SQL_DIR, help=f"SQL 폴더 (기본 {DEFAULT_SQL_DIR.as_posix()})"
-    )
+    parser.add_argument("--out", type=Path, required=True, help="쓸 파일. 이미 있는 파일이면 쓰지 않고 멈춘다")
+    parser.add_argument("--sql-dir", type=Path, help=f"SQL 폴더 (기본 저장소의 {DEFAULT_SQL_DIR.as_posix()})")
     return parser
 
 
@@ -102,14 +102,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = load_settings()
     configure_logging(secrets=[settings.service_key, settings.db.password])
     try:
-        sql_paths = [args.sql_dir / name for name in REPORT_SQL]
+        # DB를 세기 전에 먼저 본다. 있는 결과 파일은 어느 판의 숫자를 낸 근거일 수 있어 덮어쓰지 않는다.
+        if args.out.exists():
+            raise IngestError(
+                f"이미 있는 파일입니다: {args.out.as_posix()}. 덮어쓰지 않습니다. --out에 다른 이름을 적어 주세요."
+            )
+        sql_dir = args.sql_dir if args.sql_dir is not None else paths.from_root(DEFAULT_SQL_DIR)
+        sql_paths = [sql_dir / name for name in REPORT_SQL]
         missing = [path.as_posix() for path in sql_paths if not path.is_file()]
         if missing:
-            raise IngestError(f"SQL 파일을 찾지 못했습니다: {', '.join(missing)}. 저장소 폴더에서 실행하세요.")
+            raise IngestError(f"SQL 파일을 찾지 못했습니다: {', '.join(missing)}.")
         with db.connect(settings.db) as conn:
             text = build_report(conn, sql_paths, now=datetime.now(KST))
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text, encoding="utf-8", newline="\n")
+        try:
+            # "x"는 파일이 있으면 열지 않는다. 위에서 본 뒤 DB를 세는 사이에 생긴 파일도 덮어쓰지 않는다.
+            with args.out.open("x", encoding="utf-8", newline="\n") as file:
+                file.write(text)
+        except FileExistsError:
+            raise IngestError(f"이미 있는 파일입니다: {args.out.as_posix()}. 덮어쓰지 않습니다.") from None
     except IngestError as exc:
         log.error("%s", exc)
         return 1

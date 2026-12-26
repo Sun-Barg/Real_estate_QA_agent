@@ -13,7 +13,7 @@
 - grade: 기록만 읽어 채점하고(grade.py) 요약을 쓴다(summary.py). 손으로 붙인 세부 원인이 있으면 합친다(causes.py).
   모델을 부르지 않으므로 몇 번이든 다시 할 수 있다.
 
-실행 하나가 폴더 하나다: data/runs/v0.2/<실행 이름>/
+실행 하나가 폴더 하나다: data/runs/v0.3/<실행 이름>/ (저장소 맨 위에서 구한다. paths.py)
     conditions.json   시작할 때의 조건. 이어 할 때 하나라도 다르면 시작하지 않는다(conditions.py)
     records.jsonl     실행 기록(records.py)
     grades.jsonl      채점 결과. grade를 돌릴 때마다 새로 쓴다

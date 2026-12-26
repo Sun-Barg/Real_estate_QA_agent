@@ -1,7 +1,12 @@
 """설정 읽기.
 
 인증키(공공데이터포털, 모델 API)와 DB 비밀번호는 환경 변수나 저장소에 올리지 않는 .env 파일에서만 읽는다.
-같은 이름이 둘 다 있으면 환경 변수가 이긴다. .env는 명령을 실행한 폴더부터 위로 찾는다.
+같은 이름이 둘 다 있으면 환경 변수가 이긴다. .env는 저장소 맨 위의 것만 읽는다(paths.py). v0.2까지는 명령을 돌린
+폴더부터 위로 찾아서, 다른 과제의 폴더에서 돌리면 그 과제의 .env를 읽었다.
+
+모델 API의 키는 이 과제만의 이름 REQA_ANTHROPIC_API_KEY로 읽는다(작성자가 2026-12-26에 정함). SDK가 쓰는 이름
+ANTHROPIC_API_KEY는 여러 과제가 함께 쓰는 이름이라, 다른 과제가 터미널에 넣어 둔 값이 .env의 값을 덮고 그 과제의
+키로 요금이 나갈 수 있었다. 그 이름은 읽지 않고, 그 이름만 있을 때 대신 쓰지도 않는다.
 """
 
 from __future__ import annotations
@@ -12,12 +17,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dotenv import dotenv_values, find_dotenv
+from dotenv import dotenv_values
 
+from . import paths
 from .errors import IngestError
 
 # 에이전트가 SQL을 실행할 때 쓰는 읽기 전용 계정의 기본 이름(v0.2 결정 3).
 DEFAULT_AGENT_USER = "reqa_agent"
+# 모델 API의 키를 읽는 이름과, 없을 때 보이는 글. 키가 필요한 명령(ask, evaluate run)이 같은 글을 쓴다.
+MODEL_KEY_ENV = "REQA_ANTHROPIC_API_KEY"
+MODEL_KEY_MISSING = (
+    f"{MODEL_KEY_ENV}가 없습니다. .env에 적어 주세요. 다른 과제의 키와 섞이지 않게 이 이름만 읽습니다"
+    "(ANTHROPIC_API_KEY로 적어 둔 값은 읽지 않습니다)."
+)
 
 
 @dataclass(frozen=True)
@@ -50,6 +62,7 @@ class Settings:
     db: DbSettings
     # 에이전트가 쓰는 읽기 전용 계정. 호스트, 포트, DB 이름은 db와 같다.
     agent_db: DbSettings
+    # 절대 경로다. RAW_DIR을 상대 경로로 적으면 저장소 맨 위에서 읽는다.
     raw_dir: Path
     # 없어도 된다. API에 실제로 요청해야 할 때만 필요하다.
     service_key: str | None = field(default=None, repr=False)
@@ -58,10 +71,10 @@ class Settings:
 
 
 def read_env() -> dict[str, str]:
-    """.env 값 위에 환경 변수를 덮은 사전. .env의 ${...}는 풀지 않는다."""
-    path = find_dotenv(usecwd=True)
+    """저장소 맨 위의 .env 값 위에 환경 변수를 덮은 사전. .env의 ${...}는 풀지 않는다."""
+    path = paths.repo_root() / ".env"
     values: dict[str, str] = {}
-    if path:
+    if path.is_file():
         values.update({k: v for k, v in dotenv_values(path, interpolate=False).items() if v is not None})
     values.update(os.environ)
     return values
@@ -98,7 +111,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             password=get("REQA_AGENT_PASSWORD"),
             password_env="REQA_AGENT_PASSWORD",
         ),
-        raw_dir=Path(get("RAW_DIR", "data/raw")),
+        raw_dir=paths.from_root(get("RAW_DIR", "data/raw")),
         service_key=get("DATA_GO_KR_SERVICE_KEY"),
-        model_key=get("ANTHROPIC_API_KEY"),
+        model_key=get(MODEL_KEY_ENV),
     )

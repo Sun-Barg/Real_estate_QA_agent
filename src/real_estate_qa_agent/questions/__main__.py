@@ -11,7 +11,7 @@ from pathlib import Path
 
 import psycopg
 
-from .. import db, scope
+from .. import db, paths, scope
 from ..config import load_settings
 from ..errors import IngestError, QuestionSetError
 from ..logs import configure_logging
@@ -26,7 +26,7 @@ from .spec import Question, load_questions
 
 log = logging.getLogger("real_estate_qa_agent")
 
-DEFAULT_REVIEW_DIR = Path("data/review") / SET_VERSION
+DEFAULT_REVIEW_DIR = Path("data/review") / SET_VERSION  # 저장소 맨 위에서 읽는다
 
 
 def _load_set(folder: Path) -> dict[str, list[Question]]:
@@ -84,13 +84,9 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--seed", default=SEED, help=f"난수의 seed (기본 {SEED}). 다른 값은 시험용이다")
     check = commands.add_parser("check", help="정답 SQL을 다시 돌려 파일의 정답과 같은지 본다")
     review = commands.add_parser("review", help="사람이 검수할 Markdown을 쓴다")
-    review.add_argument(
-        "--out", type=Path, default=DEFAULT_REVIEW_DIR, help=f"쓸 폴더 (기본 {DEFAULT_REVIEW_DIR.as_posix()})"
-    )
+    review.add_argument("--out", type=Path, help=f"쓸 폴더 (기본 저장소의 {DEFAULT_REVIEW_DIR.as_posix()})")
     for command, run in ((build, _build), (check, _check), (review, _review)):
-        command.add_argument(
-            "--dir", type=Path, default=QUESTIONS_DIR, help=f"문항 파일 폴더 (기본 {QUESTIONS_DIR.as_posix()})"
-        )
+        command.add_argument("--dir", type=Path, help=f"문항 파일 폴더 (기본 저장소의 {QUESTIONS_DIR.as_posix()})")
         command.set_defaults(run=run)
     return parser
 
@@ -98,6 +94,11 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     settings = load_settings()
+    # 적어 주지 않은 폴더는 저장소 맨 위에서 구한다(paths.py). 적어 준 경로는 명령을 돌린 폴더에서 읽는다.
+    if args.dir is None:
+        args.dir = paths.from_root(QUESTIONS_DIR)
+    if args.command == "review" and args.out is None:
+        args.out = paths.from_root(DEFAULT_REVIEW_DIR)
     configure_logging((settings.agent_db.password, settings.db.password, settings.service_key, settings.model_key))
     try:
         with db.connect(settings.agent_db) as conn:

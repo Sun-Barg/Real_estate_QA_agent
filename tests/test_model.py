@@ -13,9 +13,10 @@ import anthropic
 import httpx2
 import pytest
 from fake_model import FakeClaudeApi, answer_json, api_message, api_text, api_thinking, api_tool_use, fake_usage
-from fakes import FAKE_MODEL_KEY
+from fakes import FAKE_MODEL_KEY, FAKE_OTHER_MODEL_KEY
 from langchain_core.messages import AIMessage, HumanMessage
 
+from real_estate_qa_agent import model as model_module
 from real_estate_qa_agent.answer import ANSWER_SCHEMA
 from real_estate_qa_agent.errors import AgentSetupError
 from real_estate_qa_agent.graph import final_text
@@ -23,10 +24,12 @@ from real_estate_qa_agent.model import (
     API_BASE_URL,
     DEFAULT_MODEL,
     EFFORT,
+    HEADERS_ENV,
     MAX_RETRIES,
     MAX_TOKENS,
     TIMEOUT_S,
     build_model,
+    require_key,
     system_message,
 )
 from real_estate_qa_agent.prompt import load_prompt
@@ -105,13 +108,13 @@ def test_environment_cannot_send_the_request_elsewhere(name: str, monkeypatch: p
 
 
 def test_credentials_in_the_environment_are_not_used(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ENV-KEY-not-the-one-passed")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_OTHER_MODEL_KEY)  # 다른 과제가 터미널에 넣어 둔 키
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ENV-TOKEN-not-the-one-passed")
     api = FakeClaudeApi([answer_reply()])
     ask_once(api)
     headers = api.requests[0].headers
     assert headers["authorization"] == f"Bearer {FAKE_MODEL_KEY}"
-    assert not any("ENV-" in value for value in headers.values())
+    assert not any("ENV-" in value or FAKE_OTHER_MODEL_KEY in value for value in headers.values())
 
 
 def test_limits_given_to_the_model_reach_the_tool_description() -> None:
@@ -136,8 +139,37 @@ def test_another_model_name_changes_only_the_model_field(name: str) -> None:
 
 @pytest.mark.parametrize("key", [None, ""])
 def test_missing_key_is_refused(key: str | None) -> None:
-    with pytest.raises(AgentSetupError, match="ANTHROPIC_API_KEY"):
+    with pytest.raises(AgentSetupError, match="REQA_ANTHROPIC_API_KEY가 없습니다"):
         build_model(key, limits=SqlLimits())
+    with pytest.raises(AgentSetupError, match="REQA_ANTHROPIC_API_KEY가 없습니다"):
+        require_key(key)
+
+
+@pytest.mark.parametrize("line", [f"Authorization: Bearer {FAKE_OTHER_MODEL_KEY}", "X-Any: 1"])
+def test_headers_from_the_environment_are_refused(line: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """설치본(anthropic 2.24.0)은 ANTHROPIC_CUSTOM_HEADERS의 줄을 요청 머리에 더한다. 넘긴 키가 다른 값으로 바뀌어 나간다."""
+    assert require_key(FAKE_MODEL_KEY) == FAKE_MODEL_KEY
+    monkeypatch.setenv(HEADERS_ENV, " ")
+    assert require_key(FAKE_MODEL_KEY) == FAKE_MODEL_KEY  # 빈 값은 설치본도 쓰지 않는다
+    monkeypatch.setenv(HEADERS_ENV, line)
+    for build in (require_key, lambda key: build_model(key, limits=SqlLimits())):
+        with pytest.raises(AgentSetupError, match="ANTHROPIC_CUSTOM_HEADERS") as caught:
+            build(FAKE_MODEL_KEY)
+        assert FAKE_OTHER_MODEL_KEY not in str(caught.value)  # 변수의 값은 화면에 옮기지 않는다
+
+
+def test_what_the_refused_headers_would_have_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    """위에서 막는 까닭을 설치본으로 본다. 막지 않고 ChatAnthropic을 만들면 넘긴 키 대신 환경 변수의 값이 나간다.
+
+    설치본을 올린 뒤 이 시험이 실패하면 SDK가 그 변수를 다르게 다루게 된 것이다. require_key의 막음을 다시 본다.
+    """
+    monkeypatch.setenv(HEADERS_ENV, f"Authorization: Bearer {FAKE_OTHER_MODEL_KEY}")
+    monkeypatch.setattr(model_module, "require_key", lambda key: key)
+    api = FakeClaudeApi([answer_reply()])
+    client = anthropic.DefaultHttpxClient(transport=api.transport())
+    model = build_model(FAKE_MODEL_KEY, limits=SqlLimits(), http_client=client)
+    model.invoke([system_message(load_prompt()), HumanMessage(QUESTION)])
+    assert api.requests[0].headers["authorization"] == f"Bearer {FAKE_OTHER_MODEL_KEY}"
 
 
 def test_building_the_model_sends_nothing() -> None:

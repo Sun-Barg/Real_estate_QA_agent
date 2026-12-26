@@ -20,8 +20,11 @@
   캐시에서 읽힌다.
 - 주소는 https://api.anthropic.com으로 적어 준다. 적지 않으면 설치본이 환경 변수(ANTHROPIC_BASE_URL 등)를
   읽어 다른 주소로 보낼 수 있고, 그 요청에 키가 실린다.
-- 키는 load_settings()가 .env나 환경 변수의 ANTHROPIC_API_KEY에서 읽은 값을 인자로 받는다. 설치본은 이 값을
-  Authorization 머리에만 싣는다(주소와 본문에는 없다).
+- 키는 load_settings()가 .env나 환경 변수의 REQA_ANTHROPIC_API_KEY에서 읽은 값을 인자로 받는다(config.py). 설치본은
+  이 값을 Authorization 머리에만 싣는다(주소와 본문에는 없다). 키를 인자로 주면 설치본은 환경 변수의 키
+  (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN)를 보지 않는다.
+- 환경 변수 ANTHROPIC_CUSTOM_HEADERS가 있으면 모델을 만들지 않고 멈춘다(require_key). 설치본이 그 줄들을 요청 머리에
+  더하는데, Authorization 줄이 있으면 인자로 준 키 대신 그 값이 나간다(가짜 전송 계층으로 봄, 2026-12-25).
 
 - 요청의 시간 제한은 10분이다. 적지 않으면 설치본이 '제한 없음'(None)을 SDK에 넘겨 SDK의 기본값 10분까지 꺼지고,
   응답이 오지 않는 요청을 끝없이 기다린다(가짜 전송 계층으로 봄).
@@ -32,6 +35,7 @@ API 오류는 SDK가 두 번까지 다시 보낸다(시간 초과와 연결 오�
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from typing import Any, Protocol
 
@@ -39,6 +43,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage
 
 from .answer import ANSWER_SCHEMA
+from .config import MODEL_KEY_MISSING
 from .errors import AgentSetupError
 from .prompt import SystemPrompt
 from .sqltool import SqlLimits, tool_spec
@@ -50,6 +55,8 @@ MAX_TOKENS = 8_192
 MAX_RETRIES = 2
 TIMEOUT_S = 600.0
 API_BASE_URL = "https://api.anthropic.com"
+# 설치본이 요청 머리에 더할 줄을 읽는 환경 변수. 이 과제는 쓰지 않는다.
+HEADERS_ENV = "ANTHROPIC_CUSTOM_HEADERS"
 
 
 class ChatModel(Protocol):
@@ -59,6 +66,21 @@ class ChatModel(Protocol):
     """
 
     def invoke(self, messages: Sequence[AnyMessage], /) -> AIMessage: ...
+
+
+def require_key(api_key: str | None) -> str:
+    """모델을 불러도 되는지 키 쪽에서 본다. 키가 없거나 환경 변수가 요청의 인증 머리를 바꿀 수 있으면 멈춘다.
+
+    ask와 evaluate run이 DB에 붙기 전에 한 번 부르고, build_model이 모델을 만들기 직전에 다시 부른다.
+    """
+    if not api_key:
+        raise AgentSetupError(MODEL_KEY_MISSING)
+    if (os.environ.get(HEADERS_ENV) or "").strip():  # 빈 값이면 설치본도 더하는 줄이 없다
+        raise AgentSetupError(
+            f"환경 변수 {HEADERS_ENV}가 있습니다. SDK가 그 줄들을 요청 머리에 더하므로, Authorization 줄이 있으면 "
+            "이 과제의 키 대신 그 값이 나갑니다. 이 과제는 그 변수를 쓰지 않습니다. 지운 뒤 다시 돌려 주세요."
+        )
+    return api_key
 
 
 def build_model(
@@ -72,11 +94,9 @@ def build_model(
 
     http_client는 테스트가 가짜 전송 계층을 끼울 때만 준다.
     """
-    if not api_key:
-        raise AgentSetupError("ANTHROPIC_API_KEY가 없습니다. .env에 적어 주세요.")
     chat = ChatAnthropic(
         model=model,
-        api_key=api_key,
+        api_key=require_key(api_key),
         base_url=API_BASE_URL,
         max_tokens=MAX_TOKENS,
         max_retries=MAX_RETRIES,

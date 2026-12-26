@@ -30,9 +30,8 @@ from fakes import FAKE_MODEL_KEY, FakeTime
 from langsmith import utils as langsmith_utils
 from psycopg import sql
 
-from real_estate_qa_agent import db, records
-from real_estate_qa_agent.config import load_settings
-from real_estate_qa_agent.evaluate import causes
+from real_estate_qa_agent import db, paths
+from real_estate_qa_agent.config import MODEL_KEY_ENV, load_settings
 from real_estate_qa_agent.regions import SEOUL_GU
 from real_estate_qa_agent.role import ensure_agent_role
 
@@ -64,13 +63,17 @@ def _fake_model_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """모델 API와 추적에 관한 환경 변수를 테스트용으로 맞춘다.
 
     환경 변수가 .env보다 먼저라서, PC의 .env에 실제 모델 키가 있어도 테스트 안의 load_settings()는 가짜 키를
-    읽는다. 요청 주소를 바꾸는 변수와 LangSmith 추적 설정은 지운다(그것들을 일부러 켜 보는 시험은 따로 한다).
+    읽는다. 이름은 코드가 읽는 것(MODEL_KEY_ENV)을 그대로 가져다 쓴다. 따로 적으면 코드의 이름이 바뀐 날부터 테스트가
+    .env의 실제 키를 읽는다. SDK가 스스로 읽는 키(PC의 터미널에는 다른 과제의 ANTHROPIC_API_KEY가 있다. 2026-12-26에
+    확인), 요청의 주소나 머리를 바꾸는 변수, LangSmith 추적 설정은 지운다(그것들을 일부러 켜 보는 시험은 따로 한다).
     """
-    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_MODEL_KEY)
+    monkeypatch.setenv(MODEL_KEY_ENV, FAKE_MODEL_KEY)
     for name in (
+        "ANTHROPIC_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_API_URL",
         "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
         "LANGSMITH_TRACING",
         "LANGSMITH_TRACING_V2",
         "LANGCHAIN_TRACING_V2",
@@ -85,17 +88,21 @@ def _fake_model_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def runs_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """실행 기록이 쓰이는 폴더를 테스트마다 빈 임시 폴더로 바꾼다. 실제 기록(쓴 돈의 근거)에 가짜가 섞이지 않게 한다."""
+    """실행 기록이 쓰이는 폴더를 테스트마다 빈 임시 폴더로 바꾼다. 실제 기록(쓴 돈의 근거)에 가짜가 섞이지 않게 한다.
+
+    코드는 이 폴더를 늘 paths.runs_dir()로 묻는다. 함수를 이름으로 가져다 쓰는 코드(from .paths import runs_dir)에는
+    이 바꿈이 닿지 않으므로 tests/test_paths.py가 그런 줄이 없는지 본다.
+    """
     folder = tmp_path / "runs"
-    monkeypatch.setattr(records, "RUNS_DIR", folder)
+    monkeypatch.setattr(paths, "runs_dir", lambda: folder)
     return folder
 
 
 @pytest.fixture(autouse=True)
 def causes_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """손으로 붙인 세부 원인을 읽는 폴더도 임시 폴더로 바꾼다. 저장소의 results/에 있는 것이 섞이지 않게 한다."""
+    """손으로 붙인 세부 원인을 읽는 폴더(이 판의 결과 폴더)도 임시 폴더로 바꾼다. 저장소의 results/에 있는 것이 섞이지 않게 한다."""
     folder = tmp_path / "causes"
-    monkeypatch.setattr(causes, "CAUSES_DIR", folder)
+    monkeypatch.setattr(paths, "results_dir", lambda: folder)
     return folder
 
 

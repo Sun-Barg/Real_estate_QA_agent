@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import model as model_settings
+from .. import paths
 from ..answer import ANSWER_SCHEMA
 from ..errors import EvaluateError
 from ..prompt import SystemPrompt
@@ -45,24 +47,40 @@ def questions_sha256(path: Path) -> str:
     return _sha256(path.read_text(encoding="utf-8"))
 
 
-def git_state(*, outside: str | None = None) -> tuple[str | None, bool]:
-    """(커밋, 커밋하지 않은 변경이 있는지). git이 없거나 저장소가 아니면 (None, True).
+def _same_folder(first: str, second: Path) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
 
+
+def git_state(*, outside: str | None = None) -> tuple[str | None, bool]:
+    """(커밋, 커밋하지 않은 변경이 있는지). git이 없거나 이 과제의 저장소가 아니면 (None, True).
+
+    git은 저장소 맨 위(paths.repo_root)에서 돌린다. 명령을 돌린 폴더에서 돌리면, 그 폴더가 다른 저장소일 때 그 저장소의
+    커밋이 이 실행의 조건으로 적힌다. 맨 위 폴더가 저장소가 아니고 다른 저장소의 아래에 놓인 것일 때도 그 저장소의
+    커밋을 적지 않는다(git이 알려 주는 맨 위가 이 폴더와 같은지 본다).
     outside를 주면 저장소 맨 위의 그 폴더에서 달라진 것은 변경으로 세지 않는다.
     """
+    root = paths.repo_root()
     status = ["status", "--porcelain"]
     if outside is not None:
         status += ["--", ":(top)", f":(top,exclude){outside}"]
     outputs = []
-    for command in (["rev-parse", "HEAD"], status):
+    for command in (["rev-parse", "--show-toplevel"], ["rev-parse", "HEAD"], status):
         try:
-            done = subprocess.run(["git", *command], capture_output=True, text=True, encoding="utf-8", check=False)
+            done = subprocess.run(
+                ["git", *command], cwd=root, capture_output=True, text=True, encoding="utf-8", check=False
+            )
         except OSError:
             return None, True
         if done.returncode != 0:
             return None, True
         outputs.append(done.stdout.strip())
-    return outputs[0], bool(outputs[1])
+    top, commit, changes = outputs
+    if not _same_folder(top, root):
+        return None, True
+    return commit, bool(changes)
 
 
 def build_conditions(

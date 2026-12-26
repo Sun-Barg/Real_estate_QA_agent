@@ -12,6 +12,7 @@ import pytest
 from fake_set import small_set
 
 from real_estate_qa_agent import model as model_settings
+from real_estate_qa_agent import paths
 from real_estate_qa_agent.errors import EvaluateError
 from real_estate_qa_agent.evaluate import REPEATS, SETS, conditions, pick
 from real_estate_qa_agent.evaluate.conditions import (
@@ -229,48 +230,84 @@ def git(folder: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def commit_file(folder: Path) -> str:
+def commit_file(folder: Path, text: str = "1") -> str:
     """folder의 저장소에 파일 하나를 커밋하고 그 커밋을 돌려준다."""
-    (folder / "file").write_text("1", encoding="utf-8")
+    (folder / "file").write_text(text, encoding="utf-8")
     git(folder, "add", "file")
     author = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
     git(folder, *author, "commit", "-qm", "1")
     return git(folder, "rev-parse", "HEAD")
 
 
-def test_git_state_tells_the_commit_and_whether_anything_is_uncommitted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """임시 폴더를 저장소 맨 위로 삼는다(paths.repo_root). git_state는 명령을 돌린 폴더가 아니라 이 폴더를 본다."""
+    monkeypatch.setattr(paths, "repo_root", lambda: tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    return tmp_path
+
+
+def test_git_state_tells_the_commit_and_whether_anything_is_uncommitted(repo: Path) -> None:
     assert git_state() == (None, True)  # 저장소가 아니다
-    git(tmp_path, "init", "-q")
+    git(repo, "init", "-q")
     assert git_state() == (None, True)  # 커밋이 없다
-    commit = commit_file(tmp_path)
+    commit = commit_file(repo)
     assert git_state() == (commit, False)
-    (tmp_path / "file").write_text("2", encoding="utf-8")
+    (repo / "file").write_text("2", encoding="utf-8")
     assert git_state() == (commit, True)
-    git(tmp_path, "checkout", "-q", "file")
-    (tmp_path / "새 파일").write_text("", encoding="utf-8")  # 추적하지 않는 파일도 커밋에 없는 것이다
+    git(repo, "checkout", "-q", "file")
+    (repo / "새 파일").write_text("", encoding="utf-8")  # 추적하지 않는 파일도 커밋에 없는 것이다
     assert git_state() == (commit, True)
 
 
-def test_changes_in_one_folder_can_be_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_changes_in_one_folder_can_be_left_out(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """채점 결과를 results/에 쓴 뒤에 다시 채점해도, 코드가 그대로면 커밋하지 않은 변경으로 적지 않는다."""
-    git(tmp_path, "init", "-q")
-    commit = commit_file(tmp_path)
-    (tmp_path / "results" / "v0.2").mkdir(parents=True)
-    (tmp_path / "results" / "v0.2" / "새 결과").write_text("", encoding="utf-8")
-    (tmp_path / "docs").mkdir()
-    for folder in (tmp_path, tmp_path / "docs"):  # 저장소의 어느 폴더에서 돌려도 같다
+    git(repo, "init", "-q")
+    commit = commit_file(repo)
+    (repo / "results" / "v0.3").mkdir(parents=True)
+    (repo / "results" / "v0.3" / "새 결과").write_text("", encoding="utf-8")
+    (repo / "docs").mkdir()
+    for folder in (repo, repo / "docs"):  # 저장소의 어느 폴더에서 돌려도 같다
         monkeypatch.chdir(folder)
         assert git_state() == (commit, True)  # 시험 세트를 시작할 때 보는 것은 그대로 모든 변경이다
         assert git_state(outside="results") == (commit, False)
-    (tmp_path / "results_2").write_text("", encoding="utf-8")
+    (repo / "results_2").write_text("", encoding="utf-8")
     assert git_state(outside="results") == (commit, True)
-    (tmp_path / "results_2").unlink()
-    (tmp_path / "file").write_text("2", encoding="utf-8")
+    (repo / "results_2").unlink()
+    (repo / "file").write_text("2", encoding="utf-8")
     assert git_state(outside="results") == (commit, True)
+
+
+def test_git_state_is_of_this_repository_wherever_the_command_runs(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v0.2까지는 명령을 돌린 폴더에서 git을 돌렸다. 다른 저장소에서 돌리면 그 저장소의 커밋이 실행의 조건으로 적혔다."""
+    git(repo, "init", "-q")
+    commit = commit_file(repo)
+    other = tmp_path_factory.mktemp("other_project")
+    git(other, "init", "-q")
+    assert commit_file(other, "다른 과제의 파일") != commit
+    (other / "새 파일").write_text("", encoding="utf-8")  # 그 저장소에는 커밋하지 않은 변경도 있다
+    for folder in (other, tmp_path_factory.mktemp("not_a_repository")):
+        monkeypatch.chdir(folder)
+        assert git_state() == (commit, False)
+        assert git_state(outside="results") == (commit, False)
+
+
+def test_commit_of_an_enclosing_repository_is_not_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """맨 위 폴더가 저장소가 아닌데 다른 저장소의 아래에 놓여 있으면 git은 바깥 저장소의 커밋을 알려 준다.
+
+    풀어 놓은 사본이 그런 경우다. 그 커밋은 이 코드의 것이 아니므로 커밋을 모르는 것으로 적는다.
+    """
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    git(tmp_path, "init", "-q")
+    commit = commit_file(tmp_path)
+    (tmp_path / "copy").mkdir()
+    monkeypatch.setattr(paths, "repo_root", lambda: tmp_path / "copy")
+    assert git_state() == (None, True)
+    assert git_state(outside="results") == (None, True)
+    monkeypatch.setattr(paths, "repo_root", lambda: tmp_path)  # 견줄 것: 바깥 폴더가 맨 위면 그 커밋을 적는다
+    assert git_state() == (commit, False)
 
 
 def test_missing_git_counts_as_uncommitted(monkeypatch: pytest.MonkeyPatch) -> None:
