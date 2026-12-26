@@ -1,0 +1,210 @@
+{
+  "set": "v0.3",
+  "seed": "20261226",
+  "made_at": "2026-12-26T13:25:07+09:00",
+  "prompt_version": 3,
+  "data": {
+    "server": "18.7",
+    "regions": "서울 25개 구",
+    "months": "2020-01 ~ 2026-10",
+    "fetched_on": "2026-12-19",
+    "trades": 376512,
+    "cancelled": 17856
+  },
+  "split": "test",
+  "questions": 56,
+  "with_sql": 52,
+  "traps": 92,
+  "rejected": 27,
+  "draws": {
+    "G01": {
+      "rejected": {}
+    },
+    "G02": {
+      "rejected": {}
+    },
+    "G03": {
+      "rejected": {}
+    },
+    "G05": {
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 2
+      }
+    },
+    "G06": {
+      "rejected": {}
+    },
+    "G07": {
+      "rejected": {}
+    },
+    "G08": {
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(20건 조건을 빠뜨림)": 1
+      }
+    },
+    "G12": {
+      "rejected": {}
+    },
+    "G13": {
+      "rejected": {}
+    },
+    "G14": {
+      "rejected": {}
+    },
+    "H01": {
+      "rejected": {}
+    },
+    "H03": {
+      "rejected": {
+        "갖춰야 할 조건이 없음(앞부분 뒤에 다른 말이 붙은 단지가 없음)": 1
+      }
+    },
+    "H04": {
+      "rejected": {
+        "맞는 거래가 있음": 12
+      }
+    },
+    "H06": {
+      "rejected": {}
+    },
+    "H07": {
+      "rejected": {}
+    },
+    "H08": {
+      "rejected": {}
+    },
+    "H11": {
+      "rejected": {}
+    },
+    "H12": {
+      "rejected": {}
+    },
+    "H13": {
+      "rejected": {}
+    },
+    "H14": {
+      "rejected": {}
+    },
+    "H17": {
+      "rejected": {}
+    },
+    "H18": {
+      "rejected": {}
+    },
+    "H20": {
+      "rejected": {}
+    },
+    "H21": {
+      "rejected": {}
+    },
+    "H23": {
+      "rejected": {}
+    },
+    "H24": {
+      "rejected": {
+        "갖춰야 할 조건이 없음(강북구에 적힌 거래)": 1,
+        "갖춰야 할 조건이 없음(관악구에 적힌 거래)": 2
+      }
+    },
+    "I01": {
+      "rejected": {}
+    },
+    "I02": {
+      "rejected": {}
+    },
+    "I05": {
+      "rejected": {}
+    },
+    "I06": {
+      "rejected": {}
+    },
+    "I07": {
+      "rejected": {
+        "조건에 맞는 다르게 적을 수 있는 단지이(가) 없음": 2
+      }
+    },
+    "I08": {
+      "rejected": {}
+    },
+    "I09": {
+      "rejected": {}
+    },
+    "I10": {
+      "rejected": {}
+    },
+    "I11": {
+      "rejected": {}
+    },
+    "I13": {
+      "rejected": {}
+    },
+    "J02": {
+      "rejected": {}
+    },
+    "J04": {
+      "rejected": {}
+    },
+    "J05": {
+      "rejected": {}
+    },
+    "J07": {
+      "rejected": {}
+    },
+    "J08": {
+      "rejected": {}
+    },
+    "J09": {
+      "rejected": {}
+    },
+    "J11": {
+      "rejected": {}
+    },
+    "J12": {
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(가장 늦게 해제된 거래를 고름)": 3
+      }
+    },
+    "J13": {
+      "rejected": {}
+    },
+    "J14": {
+      "rejected": {
+        "정답에 0이 있음": 1
+      }
+    },
+    "K01": {
+      "rejected": {}
+    },
+    "K02": {
+      "rejected": {}
+    },
+    "K04": {
+      "rejected": {}
+    },
+    "K06": {
+      "rejected": {
+        "시스템 프롬프트에 예로 적힌 동이나 단지 이름": 1
+      }
+    },
+    "K08": {
+      "rejected": {}
+    },
+    "K09": {
+      "rejected": {}
+    },
+    "K10": {
+      "rejected": {}
+    },
+    "K12": {
+      "rejected": {}
+    },
+    "K13": {
+      "rejected": {
+        "함정 SQL의 답이 정답과 같음(해제된 거래를 넣음)": 1
+      }
+    },
+    "K14": {
+      "rejected": {}
+    }
+  }
+}

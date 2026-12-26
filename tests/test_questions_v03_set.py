@@ -25,10 +25,10 @@ from test_questions_v03_k import make_trades
 
 from real_estate_qa_agent.answer import STATUS_LABELS, Status
 from real_estate_qa_agent.evaluate.selfcheck import selfcheck
-from real_estate_qa_agent.questions import SEEDS, SPLITS, questions_path, record_path
+from real_estate_qa_agent.questions import SEEDS, SPLITS, questions_dir, questions_path, record_path
 from real_estate_qa_agent.questions.__main__ import main
-from real_estate_qa_agent.questions.build import build_records, build_set, dev_ids, write_set
-from real_estate_qa_agent.questions.draft import CATEGORIES, RULE_MEANINGS
+from real_estate_qa_agent.questions.build import MAX_ROWS, build_records, build_set, dev_ids, write_set
+from real_estate_qa_agent.questions.draft import CATEGORIES, EMPTY_GROUPS, OVER_FIFTY, RULE_MEANINGS
 from real_estate_qa_agent.questions.spec import Question, RowOrder, load_questions
 from real_estate_qa_agent.questions.templates import templates_of
 from real_estate_qa_agent.sqltool import SqlTool
@@ -157,3 +157,56 @@ def test_the_files_pass_the_free_grading(city: City, folder: Path) -> None:
     assert problems == []
     traps = Counter(f"함정 답 {n}" for question in questions for n, _ in enumerate(question.traps, start=1))
     assert counts == {"정답": 80, "빈 답": 80, "상수 답": 80, **traps}
+
+
+# 저장소에 굳힌 파일
+
+
+FROZEN = Path(__file__).parents[1] / questions_dir("v0.3")
+
+
+@pytest.fixture(scope="module")
+def frozen() -> dict[str, list[Question]]:
+    return load(FROZEN)
+
+
+def test_frozen_files_hold_the_split_of_the_seed(frozen: dict[str, list[Question]]) -> None:
+    dev, ids = dev_ids(SEEDS["v0.3"], "v0.3"), {}
+    for split, part in frozen.items():
+        text = record_path(FROZEN, split).read_text("utf-8")
+        ids[split] = [question.id for question in part]
+        assert json.loads(text)["seed"] == SEEDS["v0.3"]
+        assert set(json.loads(text)["draws"]) == set(ids[split])
+    assert ids == {"dev": sorted(dev), "test": sorted(set(templates_of("v0.3")) - dev)}
+    # 프롬프트를 고치는 쪽은 dev의 기록을 본다.
+    assert not [i for i in ids["test"] if i in record_path(FROZEN, "dev").read_text("utf-8")]
+
+
+def test_frozen_questions_keep_the_agreed_shape(frozen: dict[str, list[Question]]) -> None:
+    questions = [question for part in frozen.values() for question in part]
+    assert len({question.question for question in questions}) == 80
+    assert Counter(q.status for q in questions) == {
+        Status.ANSWERED: 70,
+        Status.OUT_OF_SCOPE: 6,
+        Status.NO_MATCH: 4,
+    }
+    assert {q.id for q in questions if q.row_order is RowOrder.ANY} == {"I01", "I12"}
+    for question in questions:
+        assert question.category == CATEGORIES[question.id[0]]
+        assert question.aim == templates_of("v0.3")[question.id].aim
+        assert set(question.rules) <= set(RULE_MEANINGS)
+        # 답을 프롬프트에 예로 보여 준 것과 같다.
+        assert "은마" not in question.question
+        if question.status is Status.OUT_OF_SCOPE:
+            assert (question.sql, question.columns, question.rows, question.traps) == (None, (), (), ())
+            continue
+        assert question.sql is not None
+        assert all(len(row) == len(question.columns) for row in question.rows)
+        # 에이전트가 받는 표는 50행까지다. 12행을 넘거나 빈 값이 든 정답은 그것을 묻는 규칙이 적힌 문항뿐이다.
+        assert 1 <= len(question.rows) <= 50
+        assert len(question.rows) <= MAX_ROWS or {EMPTY_GROUPS, OVER_FIFTY} & set(question.rules)
+        assert all(value is not None for row in question.rows for value in row) or EMPTY_GROUPS in question.rules
+        # trade_id는 넣을 때마다 바뀌는 번호라 다른 DB에서 같은 답이 나오지 않는다.
+        assert "trade_id" not in question.sql + "".join(trap.sql for trap in question.traps)
+        if question.status is Status.NO_MATCH:
+            assert question.rows == ((0,),)

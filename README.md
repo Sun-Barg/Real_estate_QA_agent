@@ -133,7 +133,7 @@ uv run python -m real_estate_qa_agent.report --out data/load_summary.md
 
 - `role`: 에이전트가 쓸 읽기 전용 DB 계정을 만들고 권한을 확인합니다. 이 계정은 `apt_trade`, `apt_trade_not_cancelled`, `region`의 SELECT만 갖습니다. 네트워크와 모델 키를 쓰지 않습니다.
 - `ask`: 질문 하나를 받아 답 하나를 냅니다. 모델(기본 `claude-opus-5-6`)이 SQL을 쓰면 위 계정으로 실행하고, 답 글, 답 표, 답 표를 만든 SQL을 보여 줍니다. SQL은 읽기 전용 트랜잭션에서 한 문장씩 돌고, 쿼리 하나에 5초와 50행, 질문 하나에 6번까지입니다. 답 끝의 자료 범위와 안내는 코드가 붙입니다.
-- `questions`: 평가용 질문 84개와 정답을 만들고 확인합니다. 질문은 구, 동, 단지, 기간이 비어 있는 틀 84개에 난수로 뽑은 값을 넣어 만들고, 정답은 SQL을 DB에 돌린 결과입니다. 모델이 낸 답을 정답으로 쓰지 않습니다. 만든 문항은 [questions/v0.2/](questions/v0.2/)의 `dev.jsonl`(프롬프트를 고칠 때 보는 24문항)과 `test.jsonl`(결과 숫자를 내는 60문항)입니다. 이 명령은 모델 API에 요청하지 않습니다.
+- `questions`: 평가용 질문과 정답을 만들고 확인합니다. 질문은 구, 동, 단지, 기간이 비어 있는 틀에 난수로 뽑은 값을 넣어 만들고(틀 하나에 문항 하나), 정답은 SQL을 DB에 돌린 결과입니다. 모델이 낸 답을 정답으로 쓰지 않습니다. 세트는 판마다 하나씩 둘입니다. [questions/v0.2/](questions/v0.2/)에 84문항, [questions/v0.3/](questions/v0.3/)에 80문항이 있습니다. 두 세트 모두 `dev.jsonl`의 24문항은 프롬프트를 고칠 때 보고, `test.jsonl`의 나머지(60문항과 56문항)는 결과 숫자를 낼 때 씁니다. 이 명령은 모델 API에 요청하지 않습니다.
 - `evaluate`: 질문 세트로 에이전트를 돌려 기록하고(`run`), 그 기록을 채점해 표로 옮기고(`grade`), 두 실행을 문항끼리 견줍니다(`compare`). 채점은 프로그램이 정답과 견주어 하고 모델에게 맡기지 않습니다. `check`는 답을 미리 정해 둔 가짜 모델로 채점기를 시험합니다. 정답은 모두 맞다고, 빈 답과 상수 답과 흔한 실수를 저지른 SQL의 답은 모두 틀리다고 채점해야 합니다.
 
 ```powershell
@@ -147,22 +147,24 @@ uv run python -m real_estate_qa_agent.ask "2024년 강남구 아파트 매매는
 
 ```powershell
 uv run python -m real_estate_qa_agent.questions check    # 정답 SQL을 다시 돌려 파일의 정답과 같은지 본다
-uv run python -m real_estate_qa_agent.questions review   # 문항마다 질문, SQL, 정답을 모은 글을 data/review/v0.2/에 쓴다
-uv run python tests/recount.py                           # 원본 XML에서 SQL 없이 다시 세어 정답과 견준다
+uv run python -m real_estate_qa_agent.questions review   # 문항마다 질문, SQL, 정답을 모은 글을 data/review/v0.3/에 쓴다
+uv run python tests/recount_v03.py                       # 원본 XML에서 SQL 없이 다시 세어 정답과 견준다
 ```
 
 - 정답은 2026-12-19에 받은 자료의 것입니다. 다른 날 받으면 그 사이에 들어온 해제와 등기 때문에 정답이 달라지고 `check`가 멈춥니다.
+- 위 명령은 v0.3의 세트를 봅니다. `check`와 `review`에 `--set v0.2`를 적으면 v0.2의 세트를 봅니다. v0.2의 정답을 원본에서 다시 세는 것은 `tests/recount.py`입니다.
 - 문항을 만드는 명령은 `build`입니다. 문항 파일이 이미 있으면 덮어쓰지 않고 멈춥니다.
 
 질문 세트로 에이전트를 돌리고 채점하는 명령입니다. `run`만 요금이 나옵니다.
 
 ```powershell
 uv run python -m real_estate_qa_agent.evaluate check                               # 가짜 답으로 채점기를 시험한다
-uv run python -m real_estate_qa_agent.evaluate run pilot --set pilot --max-usd 3   # dev에서 범주마다 하나씩, 여섯 문항을 돌린다
+uv run python -m real_estate_qa_agent.evaluate run pilot --set pilot --max-usd 3   # v0.3의 dev에서 종류마다 하나씩, 다섯 문항을 돌린다
 uv run python -m real_estate_qa_agent.evaluate grade pilot                         # 기록을 채점해 요약을 쓴다
 ```
 
 - `run`은 그 실행에 쓸 돈의 상한(`--max-usd`)을 적어야 시작합니다. 지금까지의 기록(`data/runs/v0.3/`)에 적힌 비용을 모두 더해 80달러에 가까워져도 멈춥니다. v0.2 때의 기록(`data/runs/v0.2/`)과 상한 30달러는 따로이고 지금 코드는 세지 않습니다. 상한은 문항을 시작하기 전에만 보므로 문항 하나만큼 넘을 수 있습니다. 비용은 응답의 토큰 수에 공식 가격표를 곱한 값이고 청구서가 아닙니다.
+- `--set`에 적는 이름은 다섯입니다. `pilot`, `dev`, `test`는 v0.3의 문항을 한 번, 세 번, 세 번씩 묻고, `v0.2-dev`와 `v0.2-test`는 v0.2의 문항을 세 번, 한 번씩 묻습니다. 횟수는 `--repeats`로 바꿀 수 있습니다. `check`는 두 세트를 모두 봅니다.
 - `run`에 `--prompt-version N`을 적으면 시스템 프롬프트의 판 N을 씁니다. 적지 않으면 가장 새 판을 씁니다. 이어 할 때 판이 처음과 다르면 시작하지 않습니다.
 - `grade`에 `--without`과 문항 번호를 적으면 그 문항들을 뺀 숫자도 요약에 함께 적습니다.
 - `compare`에 끝난 두 실행의 이름을 적으면(고치기 전의 것이 먼저) 문항마다 맞은 횟수를 견줘, 부호 검정의 p와 정답률의 차이를 적습니다. 프롬프트의 판 둘을 견줄 때 씁니다.
@@ -212,6 +214,7 @@ uv run python -m real_estate_qa_agent.evaluate grade pilot                      
 - 원본을 받은 날(2026-12-19)의 자료입니다. 그 뒤에 들어온 해제 신고와 등기는 없습니다. 해제되지 않은 거래 가운데 등기일자가 있는 비율은 2023 ~ 2025년 계약분이 99.6 ~ 99.9%이고 2026년 계약분은 91.4%입니다. 계약부터 등기까지 걸린 날의 중앙값이 76 ~ 84일(2023 ~ 2025년 계약분)이어서, 최근 계약은 아직 등기 전인 것으로 보입니다(추정, `07_days_after_contract.sql`).
 - 최근 달을 새로 받으려면 그 단위의 저장본을 지워야 합니다. 저장본이 있으면 다시 요청하지 않기 때문입니다.
 - 한도 오류(22, 23)는 실제로 받아 본 적이 없습니다. 한도에서 멈추는 동작은 가짜 응답으로만 시험했습니다. 받게 되면 응답 원문이 `data/raw/_errors/`에 남습니다. 등록되지 않은 키 오류(30)는 2026-12-21에 한 번 받아 보았고(HTTP 403), 태그는 코드가 가정한 모양이었습니다([docs/design_v0.1.md](docs/design_v0.1.md)의 변경 기록).
+- 단지 번호 8,607개 가운데 6개는 거래가 두 구에 나뉘어 적혀 있습니다. 이 단지들의 거래 18행은 구 코드만 다르고 법정동 코드, 지번, 도로명 주소의 구 코드는 그 단지의 다른 거래와 같습니다(2026-12-26에 원본 376,512행으로 셈). 구 코드가 잘못 적힌 것으로 보이지만 까닭은 확인하지 못했고, 고치지 않고 받은 대로 씁니다. v0.3의 정답 규칙은 질문이 구를 말하지 않으면 그 단지의 거래를 모두 세고, 구를 말하면 그 구에 적힌 거래만 세는 것입니다. 구별로 묶은 값도 적힌 구를 따릅니다.
 - 아파트 동(`aptDong`)은 넣지 않았습니다.
 
 ## 라이선스
