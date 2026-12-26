@@ -1,7 +1,7 @@
 {
   "set": "v0.3",
   "seed": "20261226",
-  "made_at": "2026-12-26T13:25:07+09:00",
+  "made_at": "2026-12-26T15:36:04+09:00",
   "prompt_version": 3,
   "data": {
     "server": "18.7",
@@ -15,7 +15,7 @@
   "questions": 56,
   "with_sql": 52,
   "traps": 92,
-  "rejected": 27,
+  "rejected": 36,
   "draws": {
     "G01": {
       "rejected": {}
@@ -52,7 +52,9 @@
       "rejected": {}
     },
     "H01": {
-      "rejected": {}
+      "rejected": {
+        "갖춰야 할 조건이 없음(그 구에 이름이 비슷한 단지가 없음)": 9
+      }
     },
     "H03": {
       "rejected": {

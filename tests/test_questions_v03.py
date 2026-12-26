@@ -701,6 +701,24 @@ def test_a_made_up_name_is_not_asked_where_a_real_one_is_alike(
         assert "이름이 비슷한 단지가 그 구에 있습니다" in differences(question, city.book)[0]
 
 
+@pytest.mark.parametrize("template_id", ["H01", "H02"])
+def test_a_made_up_name_is_not_asked_when_another_gu_has_it(
+    city: City, monkeypatch: pytest.MonkeyPatch, template_id: str
+) -> None:
+    # 브랜드로 지은 이름은 묻는 구에 없어도 다른 구에 있을 수 있다. 그러면 자료에 없는 단지라고 하기 어렵다.
+    gu = Draw(city.pool, SEED, template_id, 0).gu()
+    here = {squeeze(deal.name) for deal in city.book.every(gu=gu)}
+    elsewhere = min({squeeze(deal.name) for deal in city.deals} - here)
+    monkeypatch.setattr(h_unsettled, "MADE_UP_NAMES", (elsewhere,))
+    draft = H[template_id].fill(Draw(city.pool, SEED, template_id, 0))
+    assert draft.question.startswith(gu) and f"'{elsewhere}'" in draft.question
+    with pytest.raises(Rejected, match="서울 어디에도 그 이름의 단지가 없음"):
+        settle(H[template_id], draft, city.pool, city.tool)
+    # 다시 세는 쪽도 같은 것을 알린다.
+    question = replace(city.questions[template_id], question=draft.question)
+    assert "자료에 없어야 하는 이름" in differences(question, city.book)[0]
+
+
 def test_a_number_is_not_asked_where_a_longer_name_may_be_that_apartment(city: City) -> None:
     # 3차로 분양한 단지가 '○○센트럴'로 이름을 바꿨거나 '○○아파트3차'로 적혀 있으면, 3차는 자료에 있는 단지다.
     # 그 구에 있는 이름의 앞 세 글자에 '1차'를 붙인 단지가 하나 더 있는 것처럼 꾸민다.

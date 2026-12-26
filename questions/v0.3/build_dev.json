@@ -1,7 +1,7 @@
 {
   "set": "v0.3",
   "seed": "20261226",
-  "made_at": "2026-12-26T13:25:07+09:00",
+  "made_at": "2026-12-26T15:36:04+09:00",
   "prompt_version": 3,
   "data": {
     "server": "18.7",
@@ -15,7 +15,7 @@
   "questions": 24,
   "with_sql": 22,
   "traps": 36,
-  "rejected": 24,
+  "rejected": 22,
   "draws": {
     "G04": {
       "rejected": {}
@@ -30,10 +30,7 @@
       "rejected": {}
     },
     "H02": {
-      "rejected": {
-        "갖춰야 할 조건이 없음(그 구에 이름이 비슷한 단지가 없음)": 1,
-        "갖춰야 할 조건이 없음(그 동의 그 면적 거래)": 1
-      }
+      "rejected": {}
     },
     "H05": {
       "rejected": {
