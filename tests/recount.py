@@ -9,6 +9,8 @@
 
     uv run python tests/recount.py    # data/raw/와 questions/v0.2/만 읽는다. DB와 네트워크를 쓰지 않는다
 
+여기의 정규식은 v0.2 세트의 것이다. v0.3 세트는 recount_v03.py로 견준다. 거래 장부와 XML 읽기는 함께 쓴다.
+
 질문 글을 고치면 여기의 정규식도 함께 고쳐야 한다. 읽지 못하는 글이 나오면 넘어가지 않고 멈춘다. 답이 맞아도 물을
 수 없는 질문(고를 것이 하나뿐인 순위, 처음부터 적었던 구에 '언제 떨어졌는지' 묻기)이면 AssertionError로 알린다.
 """
@@ -21,7 +23,7 @@ import sys
 import xml.etree.ElementTree as ET
 from calendar import monthrange
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from datetime import date
 from decimal import Decimal, localcontext
 from itertools import accumulate, pairwise
@@ -29,8 +31,10 @@ from pathlib import Path
 from statistics import median
 from typing import Any, NamedTuple
 
+from real_estate_qa_agent import paths
 from real_estate_qa_agent.answer import Status
-from real_estate_qa_agent.questions import QUESTIONS_DIR, SPLITS, questions_path
+from real_estate_qa_agent.parse import Trade  # 형 표시에만 쓴다. 원본 XML은 parse.py로 읽지 않는다
+from real_estate_qa_agent.questions import SPLITS, questions_dir, questions_path
 from real_estate_qa_agent.questions.spec import Kind, Question, load_questions
 from real_estate_qa_agent.regions import SEOUL_GU
 
@@ -55,6 +59,7 @@ class Deal(NamedTuple):
     buyer: str | None
     registered: date | None
     cancelled: date | None  # 해제사유발생일. 해제되지 않았으면 None
+    leased: bool  # 토지임대부 아파트
 
 
 class Book:
@@ -1062,6 +1067,35 @@ def rows_differ(question: Question, rows: Sequence[Row]) -> list[str]:
     return found
 
 
+# 가짜 도시
+
+
+def deals_of(trades: Iterable[Trade]) -> list[Deal]:
+    """가짜 도시(fake_city.py)에 넣은 거래들을 장부에 적는 모양으로 바꾼 것."""
+    gu_names = {region.lawd_cd: region.sgg_nm for region in SEOUL_GU}
+    return [
+        Deal(
+            gu=gu_names[trade.lawd_cd],
+            dong=trade.umd_nm,
+            seq=trade.apt_seq,
+            name=trade.apt_nm,
+            day=trade.deal_date,
+            amount=trade.deal_amount_manwon,
+            area=trade.exclu_use_ar,
+            floor=trade.floor,
+            built=trade.build_year,
+            how=trade.dealing_gbn,
+            agent=trade.estate_agent_sgg_nm,
+            seller=trade.sler_gbn,
+            buyer=trade.buyer_gbn,
+            registered=trade.rgst_date,
+            cancelled=trade.cdeal_day,
+            leased=trade.land_leasehold_gbn == "Y",
+        )
+        for trade in trades
+    ]
+
+
 # 원본 XML
 
 
@@ -1091,20 +1125,29 @@ def deals_from_xml(folder: Path) -> Iterator[Deal]:
                 buyer=value["buyerGbn"] or None,
                 registered=_date(value["rgstDate"]),
                 cancelled=_date(value["cdealDay"]) if value["cdealType"] else None,
+                leased=value["landLeaseholdGbn"] == "Y",
             )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="굳힌 문항의 정답을 원본 XML에서 SQL 없이 다시 세어 견준다.")
-    parser.add_argument("--raw", type=Path, default=Path("data/raw"), help="원본 XML 폴더 (기본 data/raw)")
-    parser.add_argument("--dir", type=Path, default=QUESTIONS_DIR, help="문항 파일 폴더")
+def compare_with_xml(
+    version: str, find_differences: Callable[[Question, Book], list[str]], readable: Container[str]
+) -> int:
+    """세트 하나의 문항을 원본 XML과 견주고 다른 곳을 찍는다. 다른 곳이 있으면 1을 돌려준다.
+
+    readable은 질문 글을 읽어 자료와 견줄 수 있는 문항의 번호다. 마지막 줄의 수는 그런 문항만 센다.
+    """
+    parser = argparse.ArgumentParser(description=f"{version} 문항의 정답을 원본 XML에서 SQL 없이 다시 세어 견준다.")
+    raw, folder = "data/raw", questions_dir(version)
+    parser.add_argument("--raw", type=Path, help=f"원본 XML 폴더 (기본 저장소의 {raw})")
+    parser.add_argument("--dir", type=Path, help=f"문항 파일 폴더 (기본 저장소의 {folder.as_posix()})")
+    parser.set_defaults(raw=paths.from_root(raw), dir=paths.from_root(folder))
     args = parser.parse_args()
     questions = [question for split in SPLITS for question in load_questions(questions_path(args.dir, split))]
-    counted = [question for question in questions if question.id in READERS]
+    counted = [question for question in questions if question.id in readable]
     deals = list(deals_from_xml(args.raw))
     print(f"원본 XML에서 거래 {len(deals):,}건(해제 {len(cancelled(deals)):,}건)을 읽었습니다.")
     book = Book(deals)
-    found = [line for question in questions for line in differences(question, book)]
+    found = [line for question in questions for line in find_differences(question, book)]
     for line in found:
         print(line)
     no_sql = sum(question.sql is None for question in counted)
@@ -1116,4 +1159,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(compare_with_xml("v0.2", differences, READERS))

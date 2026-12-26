@@ -24,7 +24,6 @@ from decimal import Decimal
 from typing import Any
 
 import psycopg
-from recount import Deal
 
 from real_estate_qa_agent.parse import TRADE_COLUMNS, Trade
 from real_estate_qa_agent.regions import SEOUL_GU, Region
@@ -312,28 +311,3 @@ def load_city(conn: psycopg.Connection, trades: Iterable[Trade]) -> None:
     ):
         copy.write(text)
     conn.execute("ANALYZE apt_trade")
-
-
-def deals_of(trades: Iterable[Trade]) -> list[Deal]:
-    """recount.py가 읽는 모양으로 바꾼 같은 거래들."""
-    gu_names = {region.lawd_cd: region.sgg_nm for region in SEOUL_GU}
-    return [
-        Deal(
-            gu=gu_names[trade.lawd_cd],
-            dong=trade.umd_nm,
-            seq=trade.apt_seq,
-            name=trade.apt_nm,
-            day=trade.deal_date,
-            amount=trade.deal_amount_manwon,
-            area=trade.exclu_use_ar,
-            floor=trade.floor,
-            built=trade.build_year,
-            how=trade.dealing_gbn,
-            agent=trade.estate_agent_sgg_nm,
-            seller=trade.sler_gbn,
-            buyer=trade.buyer_gbn,
-            registered=trade.rgst_date,
-            cancelled=trade.cdeal_day,
-        )
-        for trade in trades
-    ]

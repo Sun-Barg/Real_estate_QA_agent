@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import recount
@@ -18,7 +19,7 @@ from real_estate_qa_agent.cache import UnitKey
 from real_estate_qa_agent.errors import QuestionSetError
 from real_estate_qa_agent.parse import item_to_trade, parse_envelope
 from real_estate_qa_agent.prompt import load_prompt
-from real_estate_qa_agent.questions import BUILD_RECORD, QUESTIONS_DIR, SEED, SPLITS, questions_path
+from real_estate_qa_agent.questions import SEEDS, SPLITS, questions_dir, questions_path, record_path
 from real_estate_qa_agent.questions.build import MAX_ROWS, dev_ids, tied, write_set
 from real_estate_qa_agent.questions.compare import same_table, same_value
 from real_estate_qa_agent.questions.draft import CATEGORIES, PYEONG, RULE_MEANINGS, WHOLE_AREA, template
@@ -43,7 +44,11 @@ from real_estate_qa_agent.questions.spec import (
     dump_questions,
     load_questions,
 )
-from real_estate_qa_agent.questions.templates import TEMPLATES
+from real_estate_qa_agent.questions.templates import templates_of
+
+# 이 파일은 v0.2 세트(틀 84개)를 본다. v0.3 세트의 테스트는 test_questions_v03.py에 있다.
+SEED = SEEDS["v0.2"]
+TEMPLATES = templates_of("v0.2")
 
 INT = Column("건수", Kind.INT)
 WON = Column("평균(만원)", Kind.REAL, 0)
@@ -177,27 +182,32 @@ def test_digits_belong_to_real_columns_only() -> None:
         Column("비율", Kind.REAL)
 
 
-@pytest.mark.parametrize("template_id", ["A01", "G01"])
+@pytest.mark.parametrize("template_id", ["A01", "Z01"])
 def test_template_number_is_new_and_in_a_category(template_id: str) -> None:
     with pytest.raises(ValueError, match="번호가 겹치거나 범주가 없습니다"):
         template(template_id, "시험용")(lambda _: None)
     assert len(TEMPLATES) == 84
 
 
-def test_write_set_never_overwrites(tmp_path: Path) -> None:
-    (tmp_path / BUILD_RECORD).write_text("먼저 있던 것", encoding="utf-8")
+NO_QUESTIONS = {split: {"draws": {}, "버린 까닭": "정답에 0이 있다"} for split in SPLITS}
+
+
+@pytest.mark.parametrize("existing", ["dev.jsonl", "test.jsonl", "build_dev.json", "build_test.json"])
+def test_write_set_never_overwrites(tmp_path: Path, existing: str) -> None:
+    (tmp_path / existing).write_text("먼저 있던 것", encoding="utf-8")
     with pytest.raises(QuestionSetError, match="이미 있습니다"):
-        write_set(tmp_path, SEED, [], {})
-    assert [path.name for path in tmp_path.iterdir()] == [BUILD_RECORD]
-    assert (tmp_path / BUILD_RECORD).read_text(encoding="utf-8") == "먼저 있던 것"
+        write_set(tmp_path, [], NO_QUESTIONS)
+    assert [path.name for path in tmp_path.iterdir()] == [existing]
+    assert (tmp_path / existing).read_text(encoding="utf-8") == "먼저 있던 것"
 
 
 def test_write_set_makes_the_folder(tmp_path: Path) -> None:
-    folder = tmp_path / "questions" / "v0.2"
-    write_set(folder, SEED, [], {"버린 까닭": "정답에 0이 있다"})
-    assert {path.name for path in folder.iterdir()} == {"dev.jsonl", "test.jsonl", BUILD_RECORD}
+    folder = tmp_path / "questions" / "v0.3"
+    write_set(folder, [], NO_QUESTIONS)
+    assert {path.name for path in folder.iterdir()} == {"dev.jsonl", "test.jsonl", "build_dev.json", "build_test.json"}
+    assert {record_path(folder, split).name for split in SPLITS} == {"build_dev.json", "build_test.json"}
     # 사람도 읽는 파일이라 한글을 \uXXXX로 바꾸지 않는다.
-    assert '"버린 까닭": "정답에 0이 있다"' in (folder / BUILD_RECORD).read_text(encoding="utf-8")
+    assert '"버린 까닭": "정답에 0이 있다"' in record_path(folder, "dev").read_text(encoding="utf-8")
 
 
 # 검수 파일
@@ -243,6 +253,11 @@ def test_review_puts_the_trap_next_to_the_answer() -> None:
         "|  | 비율(%) | 구 |",
         "| --- | --- | --- |",
         "| 정답 | 1.3 | 가상구 |",
+        "| 함정: 해제된 거래를 넣음 | 2.0 | 나래구 |",
+    ]
+    # 행을 내지 않는 함정도 빠지지 않는다.
+    assert answer_table(EXAMPLE, [("경계를 빠뜨림", []), ("해제된 거래를 넣음", [(2.0, "나래구")])])[3:] == [
+        "| 함정: 경계를 빠뜨림 | (행 없음) |  |",
         "| 함정: 해제된 거래를 넣음 | 2.0 | 나래구 |",
     ]
     # 여러 행이면 옆에 놓고, 함정의 행이 모자란 곳은 비운다.
@@ -345,7 +360,7 @@ def test_squeeze(name: str, squeezed: str) -> None:
 
 def test_pool_asks_the_same_query_once() -> None:
     class Counting:
-        asked: list[str] = []
+        asked: ClassVar[list[str]] = []
 
         def execute(self, query: str) -> Counting:
             self.asked.append(query)
@@ -371,14 +386,14 @@ def test_eighty_four_templates_fourteen_each() -> None:
 
 def test_dev_takes_four_from_each_category() -> None:
     for seed in (SEED, "다른 seed"):
-        dev = dev_ids(seed)
+        dev = dev_ids(seed, "v0.2")
         assert dev <= set(TEMPLATES)
         assert Counter(i[0] for i in dev) == dict.fromkeys("ABCDEF", 4)
         assert sum(i in dev for i in ("F01", "F02", "F03", "F04", "F05", "F06", "F07")) == 2
-        assert dev == dev_ids(seed)
-    assert dev_ids(SEED) != dev_ids("다른 seed")
+        assert dev == dev_ids(seed, "v0.2")
+    assert dev_ids(SEED, "v0.2") != dev_ids("다른 seed", "v0.2")
     # 어느 틀이든 dev에 뽑힐 수 있고, 시험에 남을 수도 있다.
-    drawn = [dev_ids(str(n)) for n in range(100)]
+    drawn = [dev_ids(str(n), "v0.2") for n in range(100)]
     assert set.union(*map(set, drawn)) == set(TEMPLATES)
     assert not set.intersection(*map(set, drawn))
 
@@ -388,12 +403,12 @@ def test_dev_takes_four_from_each_category() -> None:
 
 @pytest.fixture(scope="module")
 def frozen() -> dict[str, list[Question]]:
-    folder = Path(__file__).parents[1] / QUESTIONS_DIR
+    folder = Path(__file__).parents[1] / questions_dir("v0.2")
     return {split: load_questions(questions_path(folder, split)) for split in SPLITS}
 
 
 def test_frozen_files_hold_the_split_of_the_seed(frozen: dict[str, list[Question]]) -> None:
-    dev = dev_ids(SEED)
+    dev = dev_ids(SEED, "v0.2")
     assert [question.id for question in frozen["dev"]] == sorted(dev)
     assert [question.id for question in frozen["test"]] == sorted(set(TEMPLATES) - dev)
 
@@ -430,6 +445,7 @@ def test_recount_reads_the_same_deals_as_the_loader(tmp_path: Path) -> None:
     key = UnitKey("11110", "202407")
     items = items_for(key, 3, floor="-1", dealAmount="112,000", rgstDate="24.09.30")
     items[0].update(cdealType="O", cdealDay="24.08.01", rgstDate=" ", aptNm="가상 단지(1차)")
+    items[2].update(landLeaseholdGbn="Y")
     page = make_page(items)
     folder = tmp_path / key.lawd_cd / key.deal_ym
     folder.mkdir(parents=True)
@@ -459,3 +475,4 @@ def test_recount_reads_the_same_deals_as_the_loader(tmp_path: Path) -> None:
     ]
     assert [(d.registered, d.cancelled) for d in deals] == [(t.rgst_date, t.cdeal_day) for t in trades]
     assert deals[0].gu == "종로구" and deals[0].cancelled == date(2024, 8, 1) and deals[1].cancelled is None
+    assert [d.leased for d in deals] == [t.land_leasehold_gbn == "Y" for t in trades] == [False, False, True]

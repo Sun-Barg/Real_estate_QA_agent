@@ -16,7 +16,7 @@ from statistics import StatisticsError
 import pytest
 import recount as recount_module
 from conftest import temporary_agent, temporary_schema
-from fake_city import deals_of, load_city, make_edges
+from fake_city import load_city, make_edges
 from fakes import items_for, unit_with
 from recount import (
     ALL_YEARS,
@@ -26,6 +26,7 @@ from recount import (
     by_month,
     cancelled,
     counts,
+    deals_of,
     is_direct,
     is_large,
     month_of,
@@ -37,10 +38,12 @@ from real_estate_qa_agent.cache import UnitKey
 from real_estate_qa_agent.questions.draft import Draft
 from real_estate_qa_agent.questions.draw import Draw, Pool, Rejected
 from real_estate_qa_agent.questions.spec import Column, Question
-from real_estate_qa_agent.questions.templates import TEMPLATES
+from real_estate_qa_agent.questions.templates import templates_of
 from real_estate_qa_agent.regions import SEOUL_GU
 from real_estate_qa_agent.sqltool import SqlTool
 
+# 이 파일은 v0.2 세트(틀 84개)를 본다.
+TEMPLATES = templates_of("v0.2")
 WITH_SQL = [template_id for template_id in sorted(TEMPLATES) if not "F01" <= template_id <= "F07"]
 DRAFTS = 12  # 틀마다 견주는 초안의 수
 

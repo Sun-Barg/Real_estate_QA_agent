@@ -17,9 +17,8 @@ import pytest
 from fake_set import make_question
 from test_evaluate_summary import CONDITIONS, NOW, cells, graded_of, record_of
 
-from real_estate_qa_agent import evaluate
 from real_estate_qa_agent.answer import Status
-from real_estate_qa_agent.evaluate import paired, summary
+from real_estate_qa_agent.evaluate import paired
 from real_estate_qa_agent.evaluate.paired import (
     Pair,
     bootstrap_interval,
@@ -207,15 +206,6 @@ def same_of(**changes: Any) -> dict[str, Any]:
     return CONDITIONS["same"] | {"set": "test", "repeats": 3, "question_ids": ids, "prompt_version": 3} | changes
 
 
-@pytest.fixture
-def renamed_sets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """v0.3의 문항이 들어온 뒤의 세트 이름: test는 통과 기준이 없는 새 문항, v0.2-test는 v0.2의 시험 문항을 한 번씩."""
-    monkeypatch.setitem(evaluate.SETS, "v0.2-test", evaluate.SETS["test"])  # test처럼 시험 문항을 묻는 세트
-    monkeypatch.setitem(evaluate.REPEATS, "v0.2-test", 1)
-    for module in (summary, paired):
-        monkeypatch.setattr(module, "PASS_SET", "v0.2-test")
-
-
 @pytest.mark.parametrize(
     ("changes", "refusal"),
     [
@@ -239,7 +229,7 @@ def test_runs_must_ask_the_same_questions_as_often(changes: dict[str, Any], refu
 NEWER = {"prompt_version": 4, "prompt_sha256": "1" * 64}
 
 
-def test_planned_comparison_is_judged(renamed_sets: None) -> None:
+def test_planned_comparison_is_judged() -> None:
     """v0.3 결정 5: 대표 모델로 새 문항의 시험 세트를 세 번씩 물은 두 실행이고 프롬프트만 다르다."""
     assert not_judged(same_of(), same_of(**NEWER)) == []
 
@@ -265,18 +255,8 @@ def test_planned_comparison_is_judged(renamed_sets: None) -> None:
         ),
     ],
 )
-def test_other_comparisons_get_numbers_only(
-    renamed_sets: None, both: dict[str, Any], new_only: dict[str, Any], reason: str
-) -> None:
+def test_other_comparisons_get_numbers_only(both: dict[str, Any], new_only: dict[str, Any], reason: str) -> None:
     assert reason in not_judged(same_of(**both), same_of(**NEWER | both | new_only))
-
-
-def test_nothing_is_judged_before_the_new_questions_have_a_set_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
-    """시험 세트가 v0.2의 것 하나뿐이던 때(통과 기준을 두는 세트가 test)에는 그 세트의 두 실행을 견줘도 판정하지 않는다."""
-    monkeypatch.setattr(paired, "PASS_SET", "test")
-    assert "판의 차이를 판정하기로 한 세트(v0.3의 시험 문항)를 물은 실행이 아닙니다" in not_judged(
-        same_of(), same_of(**NEWER)
-    )
 
 
 # ---- 견준 글
@@ -288,14 +268,14 @@ def comparison(base_same: dict[str, Any], new_same: dict[str, Any], **options: A
     )
 
 
-def test_numbers_in_the_comparison_are_the_ones_counted_by_hand(renamed_sets: None) -> None:
+def test_numbers_in_the_comparison_are_the_ones_counted_by_hand() -> None:
     """네 문항을 세 번씩: 기준 실행 3, 0, 2, 1번(12번 가운데 6번), 새 실행 3, 2, 3, 0번(8번). K02는 빠진다."""
     text = comparison(same_of(), same_of(**NEWER))
     for line in (
         "# 두 실행 견주기: 판3(기준 실행)과 판4(새 실행)",
         "- 만든 때: 2026-12-22 21:00 (한국 시간)",
         "- 만든 명령: `python -m real_estate_qa_agent.evaluate compare 판3 판4`",
-        "- 세트: test, 5문항 × 3회 (문항 파일의 해시 ffffffffffff)",
+        "- 세트: test(질문 세트 v0.3), 5문항 × 3회 (문항 파일의 해시 ffffffffffff)",
         "- 데이터: 서울 25개 구, 계약월 2020-01 ~ 2026-10, 2026-12-19에 받음",
         "- 프롬프트 밖에서 다른 조건: 없음",
         f"- 채점한 커밋: {'b' * 40}",
@@ -320,7 +300,7 @@ def test_numbers_in_the_comparison_are_the_ones_counted_by_hand(renamed_sets: No
     assert "G01" not in moved
 
 
-def test_comparison_tells_how_and_when_each_run_was_made(renamed_sets: None) -> None:
+def test_comparison_tells_how_and_when_each_run_was_made() -> None:
     """두 실행을 같은 커밋에서 잇달아 돌렸는지(v0.3 결정 5) 글에서 볼 수 있다."""
 
     def on(day: str, graded: Sequence[Graded]) -> list[Graded]:
@@ -345,7 +325,7 @@ def test_comparison_tells_how_and_when_each_run_was_made(renamed_sets: None) -> 
         assert line in text.splitlines()
 
 
-def test_interval_in_the_comparison_is_the_one_the_function_gives(renamed_sets: None) -> None:
+def test_interval_in_the_comparison_is_the_one_the_function_gives() -> None:
     low, high = bootstrap_interval(pair_up(BASE, NEW, 3)[0], 3, resamples=500, seed=3)
     text = comparison(same_of(), same_of(**NEWER), resamples=500, seed=3)
     assert low < Fraction(1, 6) < high
@@ -353,7 +333,7 @@ def test_interval_in_the_comparison_is_the_one_the_function_gives(renamed_sets: 
     assert "(문항을 복원 추출해 500번 다시 셈한 부트스트랩의 백분위 구간, 씨앗 3)" in text
 
 
-def test_comparison_that_was_not_planned_carries_no_verdict(renamed_sets: None) -> None:
+def test_comparison_that_was_not_planned_carries_no_verdict() -> None:
     text = comparison(same_of(set="dev"), same_of(set="dev", commit="d" * 40, **NEWER))
     judged = text.split("## 판정")[1].split("## ")[0].strip().splitlines()
     assert judged == [
@@ -367,7 +347,7 @@ def test_comparison_that_was_not_planned_carries_no_verdict(renamed_sets: None) 
     assert cells(text, "새 실행에서 더 많이 맞은 문항") == ["2"]  # 숫자는 그대로 적는다
 
 
-def test_verdict_names_the_better_prompt_when_the_sign_test_tells(renamed_sets: None) -> None:
+def test_verdict_names_the_better_prompt_when_the_sign_test_tells() -> None:
     questions = [make_question(f"G{n:02d}") for n in range(1, 8)]
     base = run_of(questions, {question.id: (F, F, F) for question in questions})
     new = run_of(questions, {question.id: (T, F, F) for question in questions[:6]} | {"G07": (F, F, F)})
@@ -390,7 +370,7 @@ def test_comparison_with_nothing_to_compare_says_so() -> None:
     assert "## " not in text
 
 
-def test_comparison_leaves_out_the_questions_and_the_answers(renamed_sets: None) -> None:
+def test_comparison_leaves_out_the_questions_and_the_answers() -> None:
     text = comparison(same_of(), same_of(**NEWER))
     for secret in ("질문 글", "비밀 거래 행", "비밀 답 글", "SELECT"):
         assert secret not in text

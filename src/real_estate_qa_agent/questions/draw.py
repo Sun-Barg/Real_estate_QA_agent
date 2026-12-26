@@ -219,7 +219,7 @@ class Draw:
             f"WHERE r.sgg_nm = {literal(gu)} AND {period.has()} "
             f"GROUP BY 1, 2 HAVING count(*) >= {MIN_APT_TRADES} AND {having} ORDER BY 1, 2"
         )
-        # 단지 번호 여섯 개는 두 구에 걸쳐 있다. 구를 말해도 거래가 갈리므로 쓰지 않는다.
+        # 단지 번호 여섯 개는 거래가 두 구에 나뉘어 적혀 있다. 구를 말해도 거래가 갈리므로 쓰지 않는다.
         split = {
             row[0]
             for row in self.pool.rows(

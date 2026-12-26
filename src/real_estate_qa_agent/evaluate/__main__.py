@@ -26,7 +26,7 @@ from ..meter import Meter
 from ..model import DEFAULT_MODEL, build_model, require_key
 from ..pricing import price_of
 from ..prompt import available_versions, load_prompt
-from ..questions import QUESTIONS_DIR, SPLITS, questions_path
+from ..questions import SET_VERSIONS, SPLITS, questions_dir, questions_path
 from ..questions.check import set_problems
 from ..questions.spec import Question, load_questions
 from ..report import KST
@@ -48,6 +48,12 @@ _RUN_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _TAKEN_NAMES = (records.ASK_RUN, records.LOST_RUN)
 # Anthropic 키의 앞부분. .env의 키가 아닌 다른 키가 섞여도 알아보려는 것이다.
 _KEY_SHAPE = re.compile(r"sk-ant-[A-Za-z0-9_-]{4}")
+
+
+def _questions_file(set_name: str) -> Path:
+    """세트 하나(SETS의 이름)의 문항이 든 파일."""
+    version, split = SETS[set_name]
+    return questions_path(paths.from_root(questions_dir(version)), split)
 
 
 def _confirm_answers(tool: SqlTool, questions: Sequence[Question]) -> None:
@@ -73,17 +79,18 @@ def _confirm_grader(tool: SqlTool, questions: Sequence[Question]) -> None:
 
 
 def _check(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
-    folder = paths.from_root(QUESTIONS_DIR)
-    questions = [q for split in SPLITS for q in load_questions(questions_path(folder, split))]
     tool = SqlTool(conn)
-    _confirm_answers(tool, questions)
-    log.info("%d문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다.", len(questions))
-    _confirm_grader(tool, questions)
+    for version in SET_VERSIONS:
+        folder = paths.from_root(questions_dir(version))
+        questions = [q for split in SPLITS for q in load_questions(questions_path(folder, split))]
+        _confirm_answers(tool, questions)
+        log.info("%s 세트: %d문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다.", version, len(questions))
+        _confirm_grader(tool, questions)
     return 0
 
 
 def _run(args: argparse.Namespace, settings: Settings, conn: psycopg.Connection) -> int:
-    path = questions_path(paths.from_root(QUESTIONS_DIR), SETS[args.set])
+    path = _questions_file(args.set)
     questions = pick(args.set, load_questions(path))
     repeats = args.repeats or REPEATS[args.set]
     limits, folder = SqlLimits(), paths.runs_dir() / args.name
@@ -144,7 +151,7 @@ def _read_run(name: str, conn: psycopg.Connection) -> tuple[dict[str, Any], list
     folder = paths.runs_dir() / name
     conditions = read_conditions(folder)
     same = conditions["same"]
-    path = questions_path(paths.from_root(QUESTIONS_DIR), SETS[same["set"]])
+    path = _questions_file(same["set"])
     if questions_sha256(path) != same["questions_sha256"]:
         raise EvaluateError(f"{path.as_posix()}이(가) 이 실행을 시작할 때의 파일과 다릅니다. 채점하지 않습니다.")
     found = records.read_records(folder / records.RECORDS_FILE)
@@ -167,9 +174,9 @@ def _refuse_keys(texts: Iterable[str], settings: Settings) -> None:
 def _plans() -> list[tuple[str, int]]:
     """요약의 비용 어림에 보일 실행들: 시범을 뺀 세트마다 (이름, 문항 수 × 기본 회차)."""
     plans = []
-    for name, split in SETS.items():
+    for name in SETS:
         if name != "pilot":
-            number = len(pick(name, load_questions(questions_path(paths.from_root(QUESTIONS_DIR), split))))
+            number = len(pick(name, load_questions(_questions_file(name))))
             plans.append((f"{name} 세트 {number}문항 × {REPEATS[name]}회", number * REPEATS[name]))
     return plans
 
@@ -285,7 +292,12 @@ def _parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="가짜 답으로 실행기와 채점기를 끝까지 돌려 본다. 요금 없음")
     run = commands.add_parser("run", help="세트를 돌리고 기록한다. Claude API를 부르고 요금이 나온다")
     run.add_argument("name", type=_run_name, help="실행 이름. 같은 이름으로 다시 돌리면 남은 것부터 잇는다")
-    run.add_argument("--set", choices=SETS, required=True, help="pilot(dev에서 범주마다 하나), dev, test")
+    run.add_argument(
+        "--set",
+        choices=SETS,
+        required=True,
+        help=f"{SET_VERSIONS[-1]}의 문항은 pilot(dev에서 종류마다 하나), dev, test이고 v0.2의 문항은 v0.2-dev, v0.2-test다",
+    )
     run.add_argument(
         "--max-usd", type=_dollars, required=True, help="이 실행에 쓸 돈의 상한(달러). 이어 할 때는 앞에 쓴 돈까지 센다"
     )

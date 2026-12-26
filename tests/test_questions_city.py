@@ -22,13 +22,13 @@ from statistics import StatisticsError
 import pytest
 import recount as recount_module
 from conftest import AgentDb, temporary_agent, temporary_schema, use_agent_env
-from fake_city import deals_of, load_city, make_city
-from recount import READERS, Book, Deal, Row, days_of, differences, mean, month_of, recount, rows_differ
+from fake_city import load_city, make_city
+from recount import READERS, Book, Deal, Row, days_of, deals_of, differences, mean, month_of, recount, rows_differ
 
 from real_estate_qa_agent.answer import STATUS_LABELS, Status
 from real_estate_qa_agent.errors import QuestionSetError
 from real_estate_qa_agent.parse import Trade
-from real_estate_qa_agent.questions import BUILD_RECORD, build, questions_path
+from real_estate_qa_agent.questions import build, questions_path, record_path
 from real_estate_qa_agent.questions.__main__ import main
 from real_estate_qa_agent.questions.build import Drawn, dev_ids, draw_question, settle
 from real_estate_qa_agent.questions.check import set_problems
@@ -47,10 +47,12 @@ from real_estate_qa_agent.questions.draft import (
 )
 from real_estate_qa_agent.questions.draw import FULL_YEARS, Draw, Period, Pool, Rejected, squeeze, year
 from real_estate_qa_agent.questions.spec import Kind, Question, dump_questions, load_questions
-from real_estate_qa_agent.questions.templates import TEMPLATES
+from real_estate_qa_agent.questions.templates import templates_of
 from real_estate_qa_agent.regions import SEOUL_GU
 from real_estate_qa_agent.sqltool import SqlTool
 
+# 이 파일은 v0.2 세트(틀 84개)를 본다.
+TEMPLATES = templates_of("v0.2")
 SEED = "가짜 도시"
 
 
@@ -596,10 +598,28 @@ def test_a_trap_with_the_same_answer_is_rejected(city: City) -> None:
     draft = Draft("하나?", "SELECT 12.25 AS n", (real(1),), base="SELECT 10")
     with pytest.raises(Rejected, match=r"함정 SQL의 답이 정답과 같음\(반올림이 같은 값\)"):
         settled(city, replace(draft, traps=[]).trap("반올림이 같은 값", "12.25", "12.21"))
-    kept = settled(city, replace(draft, traps=[]).trap("다른 값", "12.25", "12.31"))
-    assert [trap.sql for trap in kept.traps] == ["SELECT 12.31 AS n"]
+    kept = settled(city, replace(draft, traps=[]).trap("다른 값", "12.25", "12.36"))
+    assert [trap.sql for trap in kept.traps] == ["SELECT 12.36 AS n"]
     with pytest.raises(ValueError, match="함정을 만들 곳"):
-        draft.trap("없는 곳을 바꿈", "13.25", "12.31")
+        draft.trap("없는 곳을 바꿈", "13.25", "12.36")
+
+
+@pytest.mark.parametrize(
+    ("gold", "trap"),
+    [
+        ("35.54", "35.47"),  # 두 값은 0.05 넘게 다르지만, 적은 35.5가 정답과 같다고 채점된다
+        ("12.24", "12.26"),  # 적은 12.3은 정답과 다르지만 SQL의 값은 같다고 채점된다
+        ("12.31", "12.25"),  # 반 단위인 12.25를 올려 적으면 정답과 같다
+        ("12.19", "12.25"),  # 반 단위인 12.25를 짝수로 적으면(12.2) 정답과 같다
+    ],
+)
+def test_a_trap_whose_written_answer_is_right_is_rejected(city: City, gold: str, trap: str) -> None:
+    draft = Draft("하나?", f"SELECT {gold} AS n", (real(1),), base="SELECT 10").trap("실수", gold, trap)
+    with pytest.raises(Rejected, match=r"함정 SQL의 답이 정답과 같음\(실수\)"):
+        settled(city, draft)
+    # 파일을 확인할 때도 같은 규칙으로 알린다.
+    question = replace(settled(city, replace(draft, traps=[])), traps=tuple(draft.traps))
+    assert set_problems(city.tool, [question]) == ["A01: 1번째 함정 SQL의 답이 정답과 같습니다."]
 
 
 @pytest.mark.parametrize("query", ["SELECT nothing FROM apt_trade", "SELECT generate_series(1, 51) AS n"])
@@ -612,6 +632,14 @@ def test_column_rules_must_fit_the_sql(city: City) -> None:
     # 채점하는 방법을 열보다 적게 적은 틀이 열 하나를 말없이 빼놓지 않게 한다.
     with pytest.raises(ValueError, match="zip"):
         settled(city, replace(ONE, sql="SELECT 1 AS n, 2 AS m"))
+
+
+@pytest.mark.parametrize("trap", ["SELECT 2 AS n", "SELECT 1 AS n, 2 AS m, 3 AS k", "SELECT 1 AS n WHERE false"])
+def test_a_trap_must_have_as_many_columns_as_the_answer(city: City, trap: str) -> None:
+    # 열의 수가 다르면 검수 파일과 가짜 답 시험이 함정의 답을 정답의 열에 맞춰 적지 못하고 멈춘다. 행이 없어도 알린다.
+    two = replace(ONE, sql="SELECT 1 AS n, 2 AS m", columns=(INT, INT), traps=[]).trap_sql("실수", trap)
+    with pytest.raises(QuestionSetError, match=r"A01: 함정 SQL의 열이 [13]개입니다\. 정답처럼 2개여야 합니다\(실수\)"):
+        settled(city, two)
 
 
 def test_same_with_cancelled_is_recorded(city: City) -> None:
@@ -627,6 +655,12 @@ def test_same_with_cancelled_is_recorded(city: City) -> None:
     assert same("SELECT count(*) AS n " + one_day.format(clean)) is True
     assert same("SELECT count(*) + 1 AS n " + one_day.format(mixed)) is False
     assert same("SELECT 1 AS n") is None
+    # 해제된 거래를 넣은 값이 달라도, 질문이 정한 자릿수로 적으면 정답과 같다고 채점되면 같은 답이다.
+    live = len([deal for deal in city.deals if deal.day == mixed and not deal.cancelled])
+    close = f"SELECT CASE WHEN count(*) = {live} THEN 35.54 ELSE 35.47 END AS n " + one_day.format(mixed)
+    rounded = settled(city, replace(ONE, sql=close, columns=(real(1),), base="SELECT 10"))
+    assert (rounded.rows, rounded.same_with_cancelled) == (((35.54,),), True)
+    assert set_problems(city.tool, [rounded]) == []
 
 
 def test_drawing_again_until_a_value_survives(city: City, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -683,29 +717,35 @@ def test_commands_from_build_to_review(
 ) -> None:
     use_agent_env(city.db, monkeypatch)
     folder, out = tmp_path / "questions", tmp_path / "data" / "review"
-    build_args = ["build", "--seed", "명령줄", "--dir", str(folder)]
+    build_args = ["build", "--set", "v0.2", "--seed", "명령줄", "--dir", str(folder)]
     assert main(build_args) == 0
 
     # 다른 seed로 만든 84문항도 다시 센 값과 같다.
     parts = {split: load_questions(questions_path(folder, split)) for split in ("dev", "test")}
     questions = [*parts["dev"], *parts["test"]]
     assert problems_of(questions, city.book) == []
-    assert {question.id for question in parts["dev"]} == dev_ids("명령줄")
+    assert {question.id for question in parts["dev"]} == dev_ids("명령줄", "v0.2")
     assert len(parts["test"]) == 60
     # seed가 다르면 문항도 다르다. 고를 값이 적은 틀(F02의 지역처럼)에서는 우연히 같을 수 있다.
     assert len({q.question for q in questions} & {q.question for q in city.questions}) < 10
 
-    record = json.loads((folder / BUILD_RECORD).read_text(encoding="utf-8"))
-    assert (record["seed"], record["questions"], record["with_sql"], record["traps"]) == (
-        "명령줄",
-        {"dev": 24, "test": 60},
-        77,
-        76,
-    )
-    assert record["data"]["trades"] == len(city.trades)
-    assert record["data"]["cancelled"] == sum(trade.cdeal_type is not None for trade in city.trades)
-    assert {i for i, draw in record["draws"].items() if draw["split"] == "dev"} == dev_ids("명령줄")
-    assert record["rejected"] == sum(sum(draw["rejected"].values()) for draw in record["draws"].values())
+    # 만든 기록은 dev와 시험이 따로다. dev의 기록에는 시험 문항의 번호도 버린 사유도 없다.
+    records = {split: json.loads(record_path(folder, split).read_text(encoding="utf-8")) for split in parts}
+    for split, record in records.items():
+        assert (record["set"], record["seed"], record["split"]) == ("v0.2", "명령줄", split)
+        assert set(record["draws"]) == {question.id for question in parts[split]}
+        assert record["questions"] == len(parts[split])
+        assert record["with_sql"] == sum(question.sql is not None for question in parts[split])
+        assert record["traps"] == sum(len(question.traps) for question in parts[split])
+        assert record["data"]["trades"] == len(city.trades)
+        assert record["data"]["cancelled"] == sum(trade.cdeal_type is not None for trade in city.trades)
+        assert record["rejected"] == sum(sum(draw["rejected"].values()) for draw in record["draws"].values())
+    assert [records[split]["questions"] for split in ("dev", "test")] == [24, 60]
+    assert sum(record["with_sql"] for record in records.values()) == 77
+    assert sum(record["traps"] for record in records.values()) == 76
+    assert {key: value for key, value in records["dev"].items() if key in ("set", "seed", "made_at", "data")} == {
+        key: value for key, value in records["test"].items() if key in ("set", "seed", "made_at", "data")
+    }
 
     # 이미 있으면 다시 만들지 않는다.
     before = {path.name: path.read_bytes() for path in folder.iterdir()}
@@ -713,11 +753,11 @@ def test_commands_from_build_to_review(
     assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
 
     capsys.readouterr()
-    assert main(["check", "--dir", str(folder)]) == 0
+    assert main(["check", "--set", "v0.2", "--dir", str(folder)]) == 0
     said = capsys.readouterr().err
     assert "84문항 확인: 정답 SQL 77개의 결과가" in said and "함정 SQL 76개의 답은" in said
 
-    assert main(["review", "--dir", str(folder), "--out", str(out)]) == 0
+    assert main(["review", "--set", "v0.2", "--dir", str(folder), "--out", str(out)]) == 0
     texts = {split: (out / f"{split}.md").read_text(encoding="utf-8") for split in parts}
     for split, other in (("dev", "test"), ("test", "dev")):
         assert all(question.question in texts[split] for question in parts[split])
@@ -730,7 +770,8 @@ def test_commands_from_build_to_review(
             told = f"정답: **{STATUS_LABELS[status]}** (status만 채점한다)"
             assert texts[split].count(told) == sum(q.status is status for q in parts[split])
         assert texts[split].count("(status만 채점한다)") == sum(q.status is not Status.ANSWERED for q in parts[split])
-        assert texts[split].count("질문에 적지 않은 읽는 규칙:") == sum(bool(q.rules) for q in parts[split])
+        assert texts[split].startswith(f"# 검수: v0.2 {'dev' if split == 'dev' else '시험'} {len(parts[split])}문항\n")
+        assert texts[split].count("질문에 적지 않은 규칙:") == sum(bool(q.rules) for q in parts[split])
         for rule, meaning in RULE_MEANINGS.items():
             assert (f"\n- {rule}: {meaning}\n" in texts[split]) == any(rule in q.rules for q in parts[split])
     assert "이 파일을 열지 않는다" in texts["test"] and "이 파일을 열지 않는다" not in texts["dev"]

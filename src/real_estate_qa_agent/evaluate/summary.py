@@ -29,7 +29,7 @@ from ..paths import RUN_VERSION
 from ..questions.spec import Question
 from ..report import KST, markdown_table
 from ..sqltool import SqlResult
-from . import REPEATS, asks_test_questions
+from . import REPEATS, asks_test_questions, set_label
 from .causes import CAUSES, read_causes
 from .grade import (
     FAILURE_LABELS,
@@ -44,7 +44,7 @@ from .runner import Job, Record, attempts, remaining
 
 # 통과 기준(v0.2 결정 8)은 v0.2의 시험 문항을 묻는 세트 하나에, 이 모델로 그 세트의 기본 회차를 모두 돌린 결과에만
 # 적용한다. 둘째 모델에는 적용하지 않는다. v0.3의 새 문항에는 통과 기준을 두지 않는다(v0.3 결정 4).
-PASS_SET = "test"
+PASS_SET = "v0.2-test"
 PASS_MODEL = "claude-opus-5-6"
 PASS_REPEATS = REPEATS[PASS_SET]
 PASS_CORRECT = 0.80
@@ -382,7 +382,7 @@ def _heading(
         f"- 만든 때: {now.astimezone(KST):%Y-%m-%d %H:%M} (한국 시간)",
         f"- 만든 명령: `{command}`",
         (
-            f"- 세트: {same['set']}, {len(ids)}문항 × {same['repeats']}회 = {len(ids) * same['repeats']}번 "
+            f"- 세트: {set_label(same['set'])}, {len(ids)}문항 × {same['repeats']}회 = {len(ids) * same['repeats']}번 "
             f"(문항 파일의 해시 {same['questions_sha256'][:12]})"
         ),
         f"- 문항을 시작한 때: {run_times(shown)}",

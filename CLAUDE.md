@@ -15,7 +15,7 @@
 - 판마다 따로 두는 것은 문항(`questions/<판>/`), 실행 기록(`data/runs/<판>/`), 결과(`results/<판>/`), 평가 계획(`docs/evaluation_<판>.md`), 설계 문서(`docs/design_<판>.md`)다. 지금 판의 것은 `questions/v0.3/`, `data/runs/v0.3/`, `results/v0.3/`, `docs/evaluation_v0.3.md`, `docs/design_v0.3.md`다.
 - 코드가 스스로 정하는 경로(실행 기록, 결과, 문항, `.env`, `RAW_DIR`에 적은 상대 경로, 명령의 기본 폴더, git을 부르는 자리)는 `src/real_estate_qa_agent/paths.py`가 구한 저장소 맨 위를 기준으로 한다. 명령을 돌린 폴더를 기준으로 하는 것은 명령줄에 적은 경로뿐이다. 코드에 새 경로를 둘 때도 `paths.from_root()`를 거친다.
 - `paths`의 함수는 `paths.runs_dir()`처럼 모듈을 거쳐 부른다. `from .paths import runs_dir`로 가져오면 테스트가 그 자리를 임시 폴더로 바꾸지 못해 진짜 기록 폴더에 쓰게 된다.
-- 판을 올릴 때는 실행 기록과 결과의 판(`paths.RUN_VERSION`), 그 판의 상한(`records.TOTAL_LIMIT_USD`), 이 파일에 적힌 경로를 함께 고친다.
+- 판을 올릴 때는 실행 기록과 결과의 판(`paths.RUN_VERSION`), 그 판의 상한(`records.TOTAL_LIMIT_USD`), 이 파일에 적힌 경로를 함께 고친다. 질문 세트를 새로 만들면 세트의 판과 seed와 틀 번호의 첫 글자(`questions/__init__.py`의 `SET_VERSIONS`, `SEEDS`, `SET_LETTERS`), dev로 나누는 묶음(`questions/build.py`의 `dev_groups`, `_GROUP_SIZES`), 평가 명령이 고르는 세트와 회차(`evaluate/__init__.py`의 `SETS`, `REPEATS`)도 함께 고친다.
 
 ## 테스트와 검사
 
@@ -32,8 +32,9 @@
   - `docs/evaluation_v0.2.md`의 171 ~ 188행('실행 뒤에 알게 된 것'의 두 소절 '모두 맞은 결과를 다시 확인한 것'과 '규칙의 글과 코드가 다른 곳'). v0.2 시험 문항의 번호가 적혀 있다. 이 파일은 줄 범위를 주고 읽는다.
   - GitHub Actions의 로그. 실패한 테스트의 글과 ruff가 짚은 코드 줄이 찍힌다. 프롬프트를 고치는 세션은 작업과 단계의 성공, 실패만 본다.
   - 위 파일의 글이 섞여 나오는 명령의 출력. `grep`, `ruff`, `git show`, `git log -p`는 볼 파일의 이름을 주고 돌리고, `pytest`는 `--tb=no -rN`으로 돌린다.
-- `questions/v0.2/`의 파일은 `python -m real_estate_qa_agent.questions build`가 쓴다. 손으로 고치지 않고, 커밋한 뒤에는 다시 만들지도 않는다. `questions/v0.2_crosscheck/`의 두 파일도 정답과 견주기 전에 굳힌 것이라 고치지 않는다. 질문 틀의 글을 고치면 `tests/recount.py`의 정규식도 함께 고치고 `uv run python tests/recount.py`로 원본 XML과 다시 견준다.
-- `questions/v0.3/`의 파일도 손으로 고치지 않는다. 평가 계획(`docs/evaluation_v0.3.md`)을 굳힐 때부터는 다시 만들지 않는다. 문항을 만든 기록은 dev의 것(`build_dev.json`)과 시험의 것(`build_test.json`)으로 나눠 쓴다.
+- `questions/v0.2/`의 파일은 `python -m real_estate_qa_agent.questions build`가 쓴다. 손으로 고치지 않고, 커밋한 뒤에는 다시 만들지도 않는다. `questions/v0.2_crosscheck/`의 두 파일도 정답과 견주기 전에 굳힌 것이라 고치지 않는다.
+- `questions/v0.3/`의 파일도 `questions build`가 쓰고 손으로 고치지 않는다. 틀을 고쳐 다시 만들 때도 seed(`SEEDS`)는 바꾸지 않는다. 바꾸면 고치지 않은 틀의 문항과 dev 나누기까지 달라진다. 평가 계획(`docs/evaluation_v0.3.md`)을 굳힐 때부터는 다시 만들지 않는다. 문항을 만든 기록은 dev의 것(`build_dev.json`)과 시험의 것(`build_test.json`)으로 나눠 쓴다.
+- 질문 틀의 글을 고치면 질문을 읽어 다시 세는 정규식도 함께 고치고 원본 XML과 다시 견준다. v0.2의 정규식은 `tests/recount.py`에 있고 `uv run python tests/recount.py`로 견준다. v0.3의 정규식은 종류마다의 테스트 파일(`tests/test_questions_v03*.py`)에 있고 `uv run python tests/recount_v03.py`로 견준다.
 
 ## 유료 실행과 기록
 

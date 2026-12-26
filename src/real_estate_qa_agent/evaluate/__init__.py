@@ -10,7 +10,7 @@ v0.2의 것이다. v0.3에서 고친 규칙은 docs/design_v0.3.md의 '채점 �
     uv run python -m real_estate_qa_agent.evaluate compare 기준-실행 새-실행       # 요금 없음
 
 - check: 답을 미리 정해 둔 가짜 모델로 실행기와 채점기를 끝까지 돌려 본다. 정답을 내면 모두 맞고, 빈 답과 상수 답과
-  함정 SQL의 답을 내면 모두 틀려야 한다(selfcheck.py).
+  함정 SQL의 답을 내면 모두 틀려야 한다(selfcheck.py). 돌릴 수 있는 질문 세트(v0.2와 v0.3)를 모두 본다.
 - run: 세트의 문항을 회차 수만큼 돌리고 한 번 돌 때마다 기록 한 줄을 쓴다(runner.py). 모델을 부르기 전에 정답 SQL을
   다시 돌려 파일의 정답과 견주고, 위의 check를 이번에 돌릴 문항으로 한다. 멈췄으면 같은 명령을 다시 돌려 잇는다.
   시스템 프롬프트의 옛 판으로 돌리려면 --prompt-version N을 준다(prompt.py). 적지 않으면 가장 새 판이다.
@@ -33,22 +33,35 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ..questions import SET_VERSION
 from ..questions.spec import Question
 
-# 돌릴 수 있는 세트와, 그 문항이 든 파일. 시범(pilot)은 dev 파일에서 범주마다 맨 앞 문항을 하나씩 고른다.
-SETS: dict[str, str] = {"pilot": "dev", "dev": "dev", "test": "test"}
-# 세트마다 따로 적지 않으면 도는 회차 수. 시험은 세 번이다(결정 8).
-REPEATS: dict[str, int] = {"pilot": 1, "dev": 1, "test": 3}
+# --set에 적는 이름마다 (질문 세트의 판, 그 문항이 든 파일). pilot, dev, test는 지금 세트의 문항이고, v0.2-dev와
+# v0.2-test는 v0.2의 문항을 다시 묻는 것이다. 시범(pilot)은 dev 파일에서 종류마다 맨 앞 문항을 하나씩 고른다.
+SETS: dict[str, tuple[str, str]] = {
+    "pilot": (SET_VERSION, "dev"),
+    "dev": (SET_VERSION, "dev"),
+    "test": (SET_VERSION, "test"),
+    "v0.2-dev": ("v0.2", "dev"),
+    "v0.2-test": ("v0.2", "test"),
+}
+# 명령에 따로 적지 않으면 도는 회차 수. v0.2의 dev는 세 번씩, v0.2의 시험은 한 번이다(v0.3 결정 7).
+REPEATS: dict[str, int] = {"pilot": 1, "dev": 3, "test": 3, "v0.2-dev": 3, "v0.2-test": 1}
 
 
 def asks_test_questions(name: str) -> bool:
     """세트 name이 시험 문항을 묻는지. 그런 실행은 커밋 하나에 묶고(conditions.py), 요약에는 비용 어림 대신 통과 기준에
     대한 말을 적는다(summary.py)."""
-    return SETS[name] == "test"
+    return SETS[name][1] == "test"
+
+
+def set_label(name: str) -> str:
+    """요약에 적을 세트의 이름. 질문 세트의 판을 함께 적는다. 숫자가 어느 문항에서 나왔는지는 판이 말해 준다."""
+    return f"{name}(질문 세트 {SETS[name][0]})"
 
 
 def pick(name: str, questions: Sequence[Question]) -> list[Question]:
-    """세트 name에 드는 문항. questions는 SETS[name] 파일의 문항 전체다."""
+    """세트 name에 드는 문항. questions는 SETS[name]이 가리키는 파일의 문항 전체다."""
     if name != "pilot":
         return list(questions)
     first: dict[str, Question] = {}

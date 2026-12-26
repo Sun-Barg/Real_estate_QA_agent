@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from statistics import median
 from typing import Any
 
@@ -38,7 +39,7 @@ from real_estate_qa_agent.evaluate.summary import (
     grade_line,
     pass_rows,
 )
-from real_estate_qa_agent.questions import QUESTIONS_DIR, SPLITS, questions_path
+from real_estate_qa_agent.questions import SPLITS, questions_dir, questions_path
 from real_estate_qa_agent.questions.spec import Question, load_questions
 from real_estate_qa_agent.sqltool import SqlResult
 
@@ -355,7 +356,7 @@ def test_conditions_are_written_at_the_top() -> None:
     for line in (
         "- 만든 때: 2026-12-22 21:00 (한국 시간)",
         "- 만든 명령: `python -m real_estate_qa_agent.evaluate grade 이름`",
-        "- 세트: dev, 1문항 × 2회 = 2번 (문항 파일의 해시 ffffffffffff)",
+        "- 세트: dev(질문 세트 v0.3), 1문항 × 2회 = 2번 (문항 파일의 해시 ffffffffffff)",
         "- 문항을 시작한 때: 처음 2026-12-22 20:05, 마지막 2026-12-22 20:09",
         "- 모델: claude-opus-5-6, effort medium, max_tokens 8,192",
         "- 시스템 프롬프트: 판 1 (해시 eeeeeeeeeeee)",
@@ -419,21 +420,10 @@ def test_estimate_is_the_mean_times_the_number_of_runs() -> None:
 # ---- 통과 기준
 
 
-@pytest.fixture
-def first_sets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """시험 세트가 v0.2의 것 하나이던 때의 세트 이름: test가 통과 기준을 두는 세트이고 세 번씩 묻는다.
-
-    통과 기준을 어느 세트에 두는지는 v0.3의 문항이 들어오는 커밋에서 바뀐다(renamed_sets). 판정하는 조건의 시험은 그
-    값이 무엇이든 돌게 두 경우를 여기서 정해 놓고 본다. 지금의 값은 test_decided_pass_marks가 본다.
-    """
-    monkeypatch.setattr(summary, "PASS_SET", "test")
-    monkeypatch.setattr(summary, "PASS_REPEATS", 3)
-
-
 def test_decided_pass_marks() -> None:
-    """v0.2 결정 8. 결과를 본 뒤에는 고치지 않는다. 기준을 적용하는 세트와 회차는 세트의 이름을 정하는 곳을 따른다."""
+    """v0.2 결정 8. 결과를 본 뒤에는 고치지 않는다. 기준은 v0.2의 시험 문항을 한 번씩 물은 실행에 쓴다(v0.3 결정 4, 7)."""
     assert (PASS_CORRECT, PASS_STATUS, PASS_BROKEN) == (0.80, 0.80, 0.05)
-    assert (PASS_SET, PASS_REPEATS) == ("test", evaluate.REPEATS["test"]) and evaluate.asks_test_questions(PASS_SET)
+    assert (PASS_SET, PASS_REPEATS) == ("v0.2-test", 1) and evaluate.SETS[PASS_SET] == ("v0.2", "test")
     assert PASS_MODEL == "claude-opus-5-6"
     assert [kind.value for kind in BROKEN] == ["truncated", "bad_format", "schema_failed", "other_stop", "call_limit"]
 
@@ -520,54 +510,6 @@ def test_nothing_to_grade_is_not_a_pass() -> None:
     assert [row[-1] for row in pass_rows([])] == ["채점한 것이 없음"] * 3
 
 
-def test_pass_marks_are_not_applied_to_another_model(first_sets: None) -> None:
-    """둘째 모델의 시험 실행은 판정하지 않는다(2026-12-24에 정한 것 6)."""
-    questions = [*FIRST_FIVE, *SIXTH]
-    text = summary_of(questions, full_test(wrong=100), set_name="test", repeats=3, model="claude-sonnet-5-6")
-    assert "통과 기준은 claude-opus-5-6의 실행에만 적용합니다. 이 실행은 판정하지 않습니다." in text
-    assert "못 미침" not in text and cells(text, WITH_TABLE) == ["50", "150", "33.3%", "0"]
-
-
-def test_verdict_comes_only_after_the_whole_test_set(first_sets: None) -> None:
-    questions, records = [*FIRST_FIVE, *SIXTH], full_test()
-    assert cells(summary_of(questions, records, set_name="test", repeats=3), "① 앞 다섯 범주의 정답률")[-1] == "통과"
-    later = "이 세트를 문항마다 3회씩 모두 돌린 뒤에 판정합니다."
-    assert later in summary_of(questions, records[:-1], set_name="test", repeats=3)
-    once = [record for record in records if record["repeat"] == 1]
-    assert later in summary_of(questions, once, set_name="test", repeats=1)
-    assert "통과 기준" not in summary_of(questions, records, set_name="dev", repeats=3)
-
-
-# ---- v0.3: 통과 기준을 두지 않는 세트, v0.2의 문항을 다시 물은 실행, 일부 문항을 뺀 숫자, 요청 오류
-
-
-def test_first_five_categories_of_v0_2_are_the_questions_graded_by_table() -> None:
-    """통과 기준 ①과 ②는 채점하는 방식으로 나눠 센다. v0.2의 문항에서는 그것이 앞 다섯 범주와 여섯째 범주다."""
-    for split in SPLITS:
-        questions = load_questions(questions_path(QUESTIONS_DIR, split))
-        sixth = sum(question.id[0] == "F" for question in questions)
-        agree = sum((question.id[0] == "F") == (question.status is not Status.ANSWERED) for question in questions)
-        assert (agree, sixth > 0) == (len(questions), True)  # 어긋나는 문항이 있어도 번호는 찍지 않는다
-
-
-@pytest.fixture
-def renamed_sets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """v0.3의 문항이 들어온 뒤의 세트 이름: test는 통과 기준이 없는 새 문항, v0.2-test는 v0.2의 시험 문항을 한 번씩."""
-    monkeypatch.setitem(evaluate.SETS, "v0.2-test", evaluate.SETS["test"])  # test처럼 시험 문항을 묻는 세트
-    monkeypatch.setitem(evaluate.REPEATS, "v0.2-test", 1)
-    monkeypatch.setattr(summary, "PASS_SET", "v0.2-test")
-    monkeypatch.setattr(summary, "PASS_REPEATS", 1)
-
-
-def test_set_of_new_questions_has_no_pass_marks(renamed_sets: None) -> None:
-    """v0.3 결정 4. 시험 문항을 묻는 세트라 비용 어림은 적지 않고, 통과 기준이 없다는 것을 적는다."""
-    questions = [*FIRST_FIVE, *SIXTH]
-    text = summary_of(questions, full_test(wrong=100), set_name="test", repeats=3)
-    assert "이 세트에는 통과 기준을 두지 않았습니다(v0.3 결정 4)." in text.split("## 통과 기준")[1].split("## ")[0]
-    assert "① " not in text and "못 미침" not in text and "비용 어림" not in text
-    assert cells(text, ALL) == ["80", "180", "44.4%", "0"]
-
-
 def once(wrong: int = 0, wrong_status: int = 0, broken: int = 0) -> list[dict[str, Any]]:
     """v0.2의 시험 문항 60개를 한 번씩 물은 기록."""
     plan: list[dict[str, Any]] = [{"outcome": "truncated"}] * broken + [{"rows": [[8]]}] * wrong
@@ -575,6 +517,47 @@ def once(wrong: int = 0, wrong_status: int = 0, broken: int = 0) -> list[dict[st
     return records + [
         record_of(q, status="no_match" if n < wrong_status else "out_of_scope") for n, q in enumerate(SIXTH)
     ]
+
+
+def test_pass_marks_are_not_applied_to_another_model() -> None:
+    """둘째 모델의 시험 실행은 판정하지 않는다(2026-12-24에 정한 것 6)."""
+    questions = [*FIRST_FIVE, *SIXTH]
+    text = summary_of(questions, once(wrong=30), set_name="v0.2-test", model="claude-sonnet-5-6")
+    assert "통과 기준은 claude-opus-5-6의 실행에만 적용합니다. 이 실행은 판정하지 않습니다." in text
+    assert "못 미침" not in text and cells(text, WITH_TABLE) == ["20", "50", "40.0%", "0"]
+
+
+def test_verdict_comes_only_after_the_whole_test_set() -> None:
+    questions, records = [*FIRST_FIVE, *SIXTH], once()
+    assert cells(summary_of(questions, records, set_name="v0.2-test"), "① 앞 다섯 범주의 정답률")[-1] == "통과"
+    later = "이 세트를 문항마다 1회씩 모두 돌린 뒤에 판정합니다."
+    assert later in summary_of(questions, records[:-1], set_name="v0.2-test")
+    # 세 번씩 돌린 실행에는 판정하지 않는다. 기준은 한 번씩 물은 실행의 것이다.
+    again = [record | {"repeat": repeat} for repeat in (1, 2, 3) for record in records]
+    assert later in summary_of(questions, again, set_name="v0.2-test", repeats=3)
+    assert "통과 기준" not in summary_of(questions, records, set_name="v0.2-dev")
+
+
+# ---- v0.3: 통과 기준을 두지 않는 세트, v0.2의 문항을 다시 물은 실행, 일부 문항을 뺀 숫자, 요청 오류
+
+
+def test_first_five_categories_of_v0_2_are_the_questions_graded_by_table() -> None:
+    """통과 기준 ①과 ②는 채점하는 방식으로 나눠 센다. v0.2의 문항에서는 그것이 앞 다섯 범주와 여섯째 범주다."""
+    folder = Path(__file__).parents[1] / questions_dir("v0.2")
+    for split in SPLITS:
+        questions = load_questions(questions_path(folder, split))
+        sixth = sum(question.id[0] == "F" for question in questions)
+        agree = sum((question.id[0] == "F") == (question.status is not Status.ANSWERED) for question in questions)
+        assert (agree, sixth > 0) == (len(questions), True)  # 어긋나는 문항이 있어도 번호는 찍지 않는다
+
+
+def test_set_of_new_questions_has_no_pass_marks() -> None:
+    """v0.3 결정 4. 시험 문항을 묻는 세트라 비용 어림은 적지 않고, 통과 기준이 없다는 것을 적는다."""
+    questions = [*FIRST_FIVE, *SIXTH]
+    text = summary_of(questions, full_test(wrong=100), set_name="test", repeats=3)
+    assert "이 세트에는 통과 기준을 두지 않았습니다(v0.3 결정 4)." in text.split("## 통과 기준")[1].split("## ")[0]
+    assert "① " not in text and "못 미침" not in text and "비용 어림" not in text
+    assert cells(text, ALL) == ["80", "180", "44.4%", "0"]
 
 
 @pytest.mark.parametrize(
@@ -589,7 +572,7 @@ def once(wrong: int = 0, wrong_status: int = 0, broken: int = 0) -> list[dict[st
     ],
 )
 def test_marks_of_v0_2_when_its_questions_are_asked_once(
-    renamed_sets: None, changes: dict[str, int], expected: list[tuple[str, str]]
+    changes: dict[str, int], expected: list[tuple[str, str]]
 ) -> None:
     """v0.3 결정 4의 넷째: 50번 가운데 40번 이상, 10번 가운데 8번 이상, 깨진 답은 60번 가운데 3번 이하."""
     questions, records = [*FIRST_FIVE, *SIXTH], once(**changes)
@@ -601,13 +584,9 @@ def test_marks_of_v0_2_when_its_questions_are_asked_once(
     )
     assert [(cells(text, name)[1], cells(text, name)[3]) for name in names] == expected
     assert "①은 위 표의 '표까지 채점한 문항', ②는 'status만 채점한 문항'에서 셉니다" in text
-    # 세 번씩 돌린 실행에는 판정하지 않는다. 기준은 한 번씩 물은 실행의 것이다.
-    again = [record | {"repeat": repeat} for repeat in (1, 2, 3) for record in records]
-    later = "이 세트를 문항마다 1회씩 모두 돌린 뒤에 판정합니다."
-    assert later in summary_of(questions, again, set_name="v0.2-test", repeats=3)
 
 
-def test_numbers_without_some_questions_are_shown_beside_the_whole(renamed_sets: None) -> None:
+def test_numbers_without_some_questions_are_shown_beside_the_whole() -> None:
     """v0.3 결정 7: 번호가 알려진 문항을 넣은 숫자와 뺀 숫자를 함께 적는다. 뺄 문항은 명령에서 받는다."""
     questions, records = [*FIRST_FIVE, *SIXTH], once(wrong=11, wrong_status=3)  # 틀린 것은 A01 ~ A11과 F01 ~ F03
     left_out = ("A01", "A02", "F01", "F02", "A01")  # 두 번 적은 것은 한 번으로 센다

@@ -14,7 +14,7 @@ from fake_set import small_set
 from real_estate_qa_agent import model as model_settings
 from real_estate_qa_agent import paths
 from real_estate_qa_agent.errors import EvaluateError
-from real_estate_qa_agent.evaluate import REPEATS, SETS, conditions, pick
+from real_estate_qa_agent.evaluate import REPEATS, SETS, asks_test_questions, conditions, pick
 from real_estate_qa_agent.evaluate.conditions import (
     build_conditions,
     git_state,
@@ -57,9 +57,16 @@ def built(tmp_path: Path, set_name: str = "dev", **changes: Any) -> dict[str, An
 
 
 def test_sets_and_default_repeats() -> None:
-    """시험 세트만 test 파일을 읽고, 시험은 세 번 돈다(결정 8)."""
-    assert SETS == {"pilot": "dev", "dev": "dev", "test": "test"}
-    assert REPEATS == {"pilot": 1, "dev": 1, "test": 3}
+    """pilot, dev, test는 v0.3의 문항이다. v0.2의 문항은 dev를 세 번씩, 시험을 한 번씩 다시 묻는다(v0.3 결정 7)."""
+    assert SETS == {
+        "pilot": ("v0.3", "dev"),
+        "dev": ("v0.3", "dev"),
+        "test": ("v0.3", "test"),
+        "v0.2-dev": ("v0.2", "dev"),
+        "v0.2-test": ("v0.2", "test"),
+    }
+    assert REPEATS == {"pilot": 1, "dev": 3, "test": 3, "v0.2-dev": 3, "v0.2-test": 1}
+    assert [name for name in SETS if asks_test_questions(name)] == ["test", "v0.2-test"]
 
 
 def test_pilot_takes_the_first_question_of_each_category() -> None:
@@ -98,27 +105,19 @@ def test_same_file_with_windows_line_ends_has_the_same_hash(tmp_path: Path) -> N
     assert questions_sha256(unix) == questions_sha256(windows)
 
 
-def test_only_the_test_set_is_tied_to_a_commit(tmp_path: Path, clean_git: None) -> None:
-    assert "commit" not in built(tmp_path)["same"]
-    assert built(tmp_path, "test")["same"]["commit"] == COMMIT
+def test_only_sets_that_ask_test_questions_are_tied_to_a_commit(tmp_path: Path, clean_git: None) -> None:
+    """v0.2의 시험 문항을 다시 묻는 세트에도 같은 조건을 건다."""
+    tied = {name: built(tmp_path, name)["same"].get("commit") for name in SETS}
+    assert tied == {"pilot": None, "dev": None, "test": COMMIT, "v0.2-dev": None, "v0.2-test": COMMIT}
 
 
 @pytest.mark.parametrize("state", [(COMMIT, True), (None, True)])
-def test_test_set_needs_a_clean_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: tuple) -> None:
+def test_test_questions_need_a_clean_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: tuple) -> None:
     monkeypatch.setattr(conditions, "git_state", lambda: state)
-    with pytest.raises(EvaluateError, match="커밋하지 않은 변경이 없는 저장소에서만"):
-        built(tmp_path, "test")
+    for name in ("test", "v0.2-test"):
+        with pytest.raises(EvaluateError, match="커밋하지 않은 변경이 없는 저장소에서만"):
+            built(tmp_path, name)
     assert built(tmp_path, "dev")["noted"]["uncommitted"] is True  # dev는 적어만 두고 시작한다
-
-
-def test_any_set_that_asks_test_questions_is_tied_to_a_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """v0.3에서는 v0.2의 시험 문항도 다른 이름의 세트로 묻는다. 이름이 test가 아니어도 같은 조건을 건다."""
-    monkeypatch.setitem(SETS, "v0.2-test", SETS["test"])
-    monkeypatch.setattr(conditions, "git_state", lambda: (COMMIT, False))
-    assert built(tmp_path, "v0.2-test")["same"]["commit"] == COMMIT
-    monkeypatch.setattr(conditions, "git_state", lambda: (COMMIT, True))
-    with pytest.raises(EvaluateError, match="커밋하지 않은 변경이 없는 저장소에서만"):
-        built(tmp_path, "v0.2-test")
 
 
 # ---- 이어 하기

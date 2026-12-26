@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -25,12 +26,12 @@ from real_estate_qa_agent.evaluate import conditions
 from real_estate_qa_agent.evaluate.selfcheck import ScriptModel, make_trials
 from real_estate_qa_agent.model import DEFAULT_MODEL
 from real_estate_qa_agent.prompt import available_versions, load_prompt
-from real_estate_qa_agent.questions import questions_path
+from real_estate_qa_agent.questions import questions_dir, questions_path
 from real_estate_qa_agent.questions.spec import dump_questions
 from real_estate_qa_agent.records import append_record, read_records
 from real_estate_qa_agent.sqltool import SqlLimits
 
-RUN = ["run", "dev-1", "--set", "dev", "--max-usd", "5"]
+RUN = ["run", "dev-1", "--set", "dev", "--repeats", "1", "--max-usd", "5"]
 
 
 class Oracle:
@@ -70,17 +71,21 @@ def api_error(status: int, message: str = "가짜 오류") -> anthropic.APIStatu
 
 @pytest.fixture
 def bench(agent_env: AgentDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """작은 세트가 든 문항 폴더와, 그 문항으로 돌 수 있게 맞춘 환경. 문항 폴더를 돌려준다."""
+    """작은 세트가 든 문항 폴더와, 그 문항으로 돌 수 있게 맞춘 환경. v0.3 세트의 문항 폴더를 돌려준다.
+
+    v0.2 세트의 폴더에는 같은 문항에서 하나를 뺀 것이 들어 있다. 어느 세트를 읽었는지는 문항 수로 안다.
+    """
     folder = tmp_path / "questions"
-    folder.mkdir()
-    for split in ("dev", "test"):
-        dump_questions(questions_path(folder, split), small_set())
-    monkeypatch.setattr(cli, "QUESTIONS_DIR", folder)
+    for version, questions in (("v0.2", small_set()[:-1]), ("v0.3", small_set())):
+        (folder / version).mkdir(parents=True)
+        for split in ("dev", "test"):
+            dump_questions(questions_path(folder / version, split), questions)
+    monkeypatch.setattr(cli, "questions_dir", lambda version: folder / version)
     monkeypatch.setattr(scope, "scope_mismatches", lambda conn: [])  # 임시 스키마에는 거래가 없다
     monkeypatch.setattr(conditions, "git_state", lambda: ("a" * 40, False))
     # 채점할 때는 results/에서 달라진 것을 빼고 본다.
     monkeypatch.setattr(cli, "git_state", lambda *, outside: {"results": ("b" * 40, False)}[outside])
-    return folder
+    return folder / "v0.3"
 
 
 def refused(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
@@ -120,10 +125,13 @@ def test_run_then_grade(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixtu
     assert f"- 실행한 커밋: {'a' * 40}\n- 채점한 커밋: {'b' * 40}\n" in summary
     assert "이 실행에 쓴 돈은 모두 0.1100달러입니다" in summary
     assert "v0.3에 지금까지 쓴 돈은 1.61달러이고 상한은 80달러입니다." in summary  # ask에 쓴 1.5달러까지
-    # 비용 어림에 보이는 실행의 크기는 세트의 문항 수와 기본 회차에서 나온다(이 시험의 문항 파일은 둘 다 6문항이다).
-    assert "- dev 세트 6문항 × 1회: 0.0183달러 × 6 = 0.11달러" in summary
-    assert "- test 세트 6문항 × 3회: 0.0183달러 × 18 = 0.33달러" in summary
-    assert "pilot 세트" not in summary  # 시범은 어림해 보일 실행이 아니다
+    # 비용 어림에 보이는 실행의 크기는 세트의 문항 수와 기본 회차에서 나온다. 시범은 어림해 보일 실행이 아니다.
+    assert re.findall(r"^- (\S+ 세트 .*?), ", summary, re.MULTILINE) == [
+        "dev 세트 6문항 × 3회: 0.0183달러 × 18 = 0.33달러",
+        "test 세트 6문항 × 3회: 0.0183달러 × 18 = 0.33달러",
+        "v0.2-dev 세트 5문항 × 3회: 0.0183달러 × 15 = 0.28달러",
+        "v0.2-test 세트 5문항 × 1회: 0.0183달러 × 5 = 0.09달러",
+    ]
 
 
 def test_screen_never_shows_a_question_or_an_answer(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -168,13 +176,27 @@ def test_run_that_stopped_at_the_first_question_can_be_graded(
     assert (runs_dir / "dev-1" / "grades.jsonl").read_bytes() == b""
 
 
-def test_pilot_and_test_sets(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["run", "pilot", "--set", "pilot", "--max-usd", "3"], model_factory=Factory()) == 0
-    assert "pilot 세트 4문항 × 1회 = 4번" in capsys.readouterr().err
-    assert cli.main(["run", "test", "--set", "test", "--max-usd", "9"], model_factory=Factory()) == 0
-    assert "test 세트 6문항 × 3회 = 18번" in capsys.readouterr().err
-    assert cli.main(["grade", "test"]) == 0
-    assert "## 통과 기준" in (runs_dir / "test" / "summary.md").read_text(encoding="utf-8")
+def test_every_set_reads_its_own_file_and_repeats(
+    bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """세트의 이름이 문항 파일(판과 dev·시험)과 회차를 고른다. 채점도 그 파일을 읽고, 요약에 질문 세트의 판을 적는다."""
+    v02 = bench.parent / "v0.2"
+    for name, path, version, size, repeats in (
+        ("pilot", questions_path(bench, "dev"), "v0.3", 4, 1),
+        ("dev", questions_path(bench, "dev"), "v0.3", 6, 3),
+        ("test", questions_path(bench, "test"), "v0.3", 6, 3),
+        ("v0.2-dev", questions_path(v02, "dev"), "v0.2", 5, 3),
+        ("v0.2-test", questions_path(v02, "test"), "v0.2", 5, 1),
+    ):
+        path.write_text(path.read_text(encoding="utf-8").replace('"시험용"', f'"{name}"'), encoding="utf-8")
+        assert cli.main(["run", name, "--set", name, "--max-usd", "9"], model_factory=Factory()) == 0
+        assert f"{name} 세트 {size}문항 × {repeats}회 = {size * repeats}번" in capsys.readouterr().err
+        same = json.loads((runs_dir / name / "conditions.json").read_text(encoding="utf-8"))["same"]
+        assert (same["set"], same["questions_sha256"]) == (name, conditions.questions_sha256(path))
+        assert cli.main(["grade", name]) == 0
+        summary = (runs_dir / name / "summary.md").read_text(encoding="utf-8")
+        assert f"- 세트: {name}(질문 세트 {version}), {size}문항 × {repeats}회 = {size * repeats}번 " in summary
+        assert ("## 통과 기준" in summary, "| 통과 |" in summary) == (path.name == "test.jsonl", name == "v0.2-test")
 
 
 def test_limit_of_the_run_is_what_the_command_says(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -368,18 +390,27 @@ def test_database_that_gives_other_answers_is_refused(bench: Path, capsys: pytes
     path = questions_path(bench, "dev")
     path.write_text(path.read_text(encoding="utf-8").replace("[[1234]]", "[[4321]]"), encoding="utf-8")
     capsys.readouterr()
-    said = refused(["run", "dev-2", "--set", "dev", "--max-usd", "5"], capsys)
+    said = refused(["run", "dev-2", *RUN[2:]], capsys)
     assert "문항 파일과 DB가 다른 점이 1개입니다" in said and "A01: 정답 SQL의 결과가 파일의 정답과 다릅니다." in said
     assert "4321" not in said
     assert "A01: 정답 SQL의 결과가" in refused(["check"], capsys)
 
 
-def test_check_covers_both_files(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_covers_both_files_of_every_set(bench: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["check"], model_factory=Factory()) == 0
-    assert "12문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다." in capsys.readouterr().err
-    path = questions_path(bench, "test")
-    path.write_text(path.read_text(encoding="utf-8").replace("[[1234]]", "[[4321]]"), encoding="utf-8")
-    assert "A01: 정답 SQL의 결과가" in refused(["check"], capsys)
+    said = capsys.readouterr().err
+    assert "v0.2 세트: 10문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다." in said
+    assert "v0.3 세트: 12문항의 정답 SQL이 이 DB에서도 파일의 정답을 냅니다." in said
+    assert said.count("가짜 답 시험을 지났습니다.") == 2
+    for folder in (bench, bench.parent / "v0.2"):
+        for split in ("dev", "test"):
+            path = questions_path(folder, split)
+            kept = path.read_text(encoding="utf-8")
+            path.write_text(kept.replace("[[1234]]", "[[4321]]"), encoding="utf-8")
+            assert "A01: 정답 SQL의 결과가" in refused(["check"], capsys)
+            path.unlink()
+            assert f"문항 파일이 없습니다: {path.as_posix()}" in refused(["check"], capsys)
+            path.write_text(kept, encoding="utf-8")
 
 
 def test_grader_that_fails_the_fake_answers_is_refused(
@@ -447,7 +478,7 @@ def test_questions_are_looked_for_in_the_repository_wherever_the_command_runs(
     bench: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """문항 폴더는 저장소 맨 위에서 구한다(paths.from_root). 명령을 돌린 폴더에서 찾으면 다른 폴더에서는 파일이 없다."""
-    monkeypatch.setattr(cli, "QUESTIONS_DIR", bench.relative_to(tmp_path))  # 코드에 적힌 것처럼 상대 경로다
+    monkeypatch.setattr(cli, "questions_dir", questions_dir)  # 코드에 적힌 것은 상대 경로다
     monkeypatch.setattr(paths, "from_root", lambda path: tmp_path / path)  # tmp_path를 저장소 맨 위로 삼는다
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
@@ -649,7 +680,7 @@ def test_compare_two_finished_runs(
     bench: Path, runs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert cli.main(RUN, model_factory=Factory(WrongFirst())) == 0
-    assert cli.main(["run", "dev-2", "--set", "dev", "--max-usd", "5"], model_factory=Factory()) == 0
+    assert cli.main(["run", "dev-2", *RUN[2:]], model_factory=Factory()) == 0
     before = {name: (runs_dir / name / "records.jsonl").read_bytes() for name in ("dev-1", "dev-2")}
     capsys.readouterr()
     out, factory = tmp_path / "results" / "v0.3", Factory()
@@ -683,12 +714,12 @@ def test_compare_refuses_runs_that_cannot_be_paired(
     capsys.readouterr()
     assert "같은 실행을 두 번 적었습니다" in refused(["compare", "dev-1", "dev-1"], capsys)
     assert "조건 파일이 없습니다" in refused(["compare", "dev-1", "never-run"], capsys)
-    half = ["run", "half", "--set", "dev", "--max-usd", "5"]
+    half = ["run", "half", *RUN[2:]]
     assert cli.main(half, model_factory=Factory(Oracle({4: api_error(401)}))) == 1  # 둘째 문항에서 멈춘다
     capsys.readouterr()
     for argv in (["compare", "dev-1", "half"], ["compare", "half", "dev-1"]):
         assert "half은(는) 아직 5번이 남은 실행입니다. 두 실행을 모두 끝낸 뒤에 견줍니다." in refused(argv, capsys)
-    assert cli.main(["run", "twice", "--set", "dev", "--max-usd", "5", "--repeats", "2"], model_factory=Factory()) == 0
+    assert cli.main(["run", "twice", *RUN[2:], "--repeats", "2"], model_factory=Factory()) == 0
     capsys.readouterr()
     assert "두 실행의 회차 수이(가) 달라 문항끼리 견줄 수 없습니다." in refused(["compare", "dev-1", "twice"], capsys)
     assert not list(runs_dir.glob("*/compare_*.md"))
@@ -700,7 +731,7 @@ def test_comparison_with_a_key_in_it_is_not_written(
 ) -> None:
     monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", FAKE_KEY)
     assert cli.main(RUN, model_factory=Factory()) == 0
-    assert cli.main(["run", "dev-2", "--set", "dev", "--max-usd", "5"], model_factory=Factory()) == 0
+    assert cli.main(["run", "dev-2", *RUN[2:]], model_factory=Factory()) == 0
     # 견준 글에 기록에서 그대로 옮겨지는 글은 커밋의 이름뿐이다. 거기에 키가 섞인 경우를 지어낸다.
     records = runs_dir / "dev-2" / "records.jsonl"
     text = records.read_text(encoding="utf-8")

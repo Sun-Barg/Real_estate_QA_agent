@@ -25,7 +25,7 @@ from math import comb
 from typing import Any
 
 from ..report import KST, markdown_table
-from . import REPEATS, asks_test_questions
+from . import REPEATS, asks_test_questions, set_label
 from .summary import ALL, PASS_MODEL, PASS_SET, Graded, commit_label, data_line, run_commits, run_times
 
 # 판정의 문턱(양쪽 p가 이보다 작아야 한다), 부트스트랩을 되풀이하는 횟수와 씨앗, 구간의 양 끝에서 버리는 몫.
@@ -217,7 +217,7 @@ def build_comparison(
         f"- 만든 때: {now.astimezone(KST):%Y-%m-%d %H:%M} (한국 시간)",
         f"- 만든 명령: `python -m real_estate_qa_agent.evaluate compare {base_name} {new_name}`",
         (
-            f"- 세트: {base_same['set']}, {len(ids)}문항 × {repeats}회 "
+            f"- 세트: {set_label(base_same['set'])}, {len(ids)}문항 × {repeats}회 "
             f"(문항 파일의 해시 {base_same['questions_sha256'][:12]})"
         ),
         _run_line("기준 실행", base_name, base_same, base),

@@ -110,8 +110,3 @@ select = [
     "RUF059", "RUF063", "RUF068", "RUF100", "RUF101", "RUF200",
     "TRY002", "TRY004", "TRY201", "TRY203", "TRY401",
 ]
-
-[tool.ruff.lint.per-file-ignores]
-# 시험 문항을 다루는 파일이라 모양을 고친 세션(2026-12-25)이 열지 않았다. 문항을 다루는 세션이 그 파일을 고칠 때
-# 함께 고치고 이 줄을 지운다.
-"tests/test_questions.py" = ["RUF012"]
