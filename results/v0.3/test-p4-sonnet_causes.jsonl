@@ -1,0 +1,8 @@
+{"question_id": "H17", "repeat": 1, "cause": "집계와 단위", "why": "거래가 없는 4분기의 행을 빠뜨려 3행만 적었다(정답 규칙 ⑥). 분기를 generate_series(1, 4)에서 내고 거래를 LEFT JOIN하면 정답과 같다"}
+{"question_id": "H17", "repeat": 2, "cause": "집계와 단위", "why": "거래가 없는 4분기의 행을 빠뜨려 3행만 적었다(정답 규칙 ⑥). 분기를 generate_series(1, 4)에서 내고 거래를 LEFT JOIN하면 정답과 같다"}
+{"question_id": "H17", "repeat": 3, "cause": "집계와 단위", "why": "거래가 없는 4분기의 행을 빠뜨려 3행만 적었다(정답 규칙 ⑥). 분기를 generate_series(1, 4)에서 내고 거래를 LEFT JOIN하면 정답과 같다"}
+{"question_id": "H18", "repeat": 1, "cause": "집계와 단위", "why": "거래가 없는 14개 구의 행을 빠뜨려 11행만 적었다(정답 규칙 ⑥). 구를 region에서 내고 거래를 LEFT JOIN하면 정답과 같다"}
+{"question_id": "H18", "repeat": 2, "cause": "집계와 단위", "why": "거래가 없는 14개 구의 행을 빠뜨려 11행만 적었다(정답 규칙 ⑥). 구를 region에서 내고 거래를 LEFT JOIN하면 정답과 같다"}
+{"question_id": "H18", "repeat": 3, "cause": "집계와 단위", "why": "거래가 없는 14개 구의 행을 빠뜨려 11행만 적었다(정답 규칙 ⑥). 구를 region에서 내고 거래를 LEFT JOIN하면 정답과 같다"}
+{"question_id": "I01", "repeat": 1, "cause": "묻지 않은 행을 함께 적음", "why": "두 구의 행은 맞고 ROLLUP으로 낸 합계 행을 하나 더 적었다. ROLLUP을 빼면 정답과 같다"}
+{"question_id": "I01", "repeat": 3, "cause": "묻지 않은 행을 함께 적음", "why": "두 구의 행은 맞고 ROLLUP으로 낸 합계 행을 하나 더 적었다. ROLLUP을 빼면 정답과 같다"}

@@ -1,0 +1,1 @@
+{"question_id": "H17", "repeat": 2, "cause": "집계와 단위", "why": "거래가 없는 4분기의 행을 빠뜨려 3행만 적었다(정답 규칙 ⑥). 분기를 generate_series(1, 4)에서 내고 거래를 LEFT JOIN하면 정답과 같다"}

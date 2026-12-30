@@ -27,13 +27,13 @@
 - 시스템 프롬프트는 판마다 파일 하나다(`src/real_estate_qa_agent/prompts/system_prompt_v<N>.md`). 본문을 고칠 때는 가장 새 판의 파일을 다음 번호의 이름으로 복사해 고치고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 파일과 해시는 고치지 않는다.
 - 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 아래를 열지 않는다. 시험 문항의 글이나 정답, 틀의 성질이 들어 있다.
   - v0.2: `questions/v0.2/test.jsonl`, `data/review/v0.2/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.2/`와 `results/v0.2/` 아래), 정답과 견주려고 따로 쓴 SQL과 그 결과(`questions/v0.2_crosscheck/`), `docs/questions_v0.2.md`, 문항을 만든 기록 `questions/v0.2/build.json`.
-  - v0.3: `questions/v0.3/test.jsonl`, 시험 문항을 만든 기록 `questions/v0.3/build_test.json`, `data/review/v0.3/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.3/`와 `results/v0.3/` 아래. v0.2의 시험 문항을 다시 물은 실행도 든다), 정답과 견주려고 따로 쓰는 SQL과 그 결과, `docs/questions_v0.3.md`, 시험 결과를 적은 뒤의 `docs/evaluation_v0.3.md` 맨 아래 절('실행 뒤에 알게 된 것'). dev 문항을 만든 기록 `questions/v0.3/build_dev.json`은 열어도 된다.
+  - v0.3: `questions/v0.3/test.jsonl`, 시험 문항을 만든 기록 `questions/v0.3/build_test.json`, `data/review/v0.3/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.3/`와 `results/v0.3/` 아래. v0.2의 시험 문항을 다시 물은 실행도 든다), 정답과 견주려고 따로 쓴 SQL과 그 결과(`questions/v0.3_crosscheck/`), `docs/questions_v0.3.md`, `docs/evaluation_v0.3.md`의 282행부터 끝까지(맨 아래 절 '실행 뒤에 알게 된 것'. 시험 문항의 번호가 적혀 있다. 이 파일도 줄 범위를 주고 읽는다). dev 문항을 만든 기록 `questions/v0.3/build_dev.json`은 열어도 된다.
   - 여러 판에 걸친 것: 시험 문항의 틀이 든 `src/real_estate_qa_agent/questions/templates/`, 문항을 만드는 코드 `src/real_estate_qa_agent/questions/build.py`, `tests/recount*.py`, `tests/test_questions*.py`.
   - `docs/evaluation_v0.2.md`의 171 ~ 188행('실행 뒤에 알게 된 것'의 두 소절 '모두 맞은 결과를 다시 확인한 것'과 '규칙의 글과 코드가 다른 곳'). v0.2 시험 문항의 번호가 적혀 있다. 이 파일은 줄 범위를 주고 읽는다.
   - GitHub Actions의 로그. 실패한 테스트의 글과 ruff가 짚은 코드 줄이 찍힌다. 프롬프트를 고치는 세션은 작업과 단계의 성공, 실패만 본다.
   - 위 파일의 글이 섞여 나오는 명령의 출력. `grep`, `ruff`, `git show`, `git log -p`는 볼 파일의 이름을 주고 돌리고, `pytest`는 `--tb=no -rN`으로 돌린다.
 - `questions/v0.2/`의 파일은 `python -m real_estate_qa_agent.questions build`가 쓴다. 손으로 고치지 않고, 커밋한 뒤에는 다시 만들지도 않는다. `questions/v0.2_crosscheck/`의 두 파일도 정답과 견주기 전에 굳힌 것이라 고치지 않는다.
-- `questions/v0.3/`의 파일도 `questions build`가 쓰고 손으로 고치지 않는다. 틀을 고쳐 다시 만들 때도 seed(`SEEDS`)는 바꾸지 않는다. 바꾸면 고치지 않은 틀의 문항과 dev 나누기까지 달라진다. 평가 계획(`docs/evaluation_v0.3.md`)을 굳힐 때부터는 다시 만들지 않는다. 문항을 만든 기록은 dev의 것(`build_dev.json`)과 시험의 것(`build_test.json`)으로 나눠 쓴다.
+- `questions/v0.3/`의 파일도 `questions build`가 쓰고 손으로 고치지 않는다. 틀을 고쳐 다시 만들 때도 seed(`SEEDS`)는 바꾸지 않는다. 바꾸면 고치지 않은 틀의 문항과 dev 나누기까지 달라진다. 평가 계획(`docs/evaluation_v0.3.md`)을 굳힐 때부터는 다시 만들지 않는다. 문항을 만든 기록은 dev의 것(`build_dev.json`)과 시험의 것(`build_test.json`)으로 나눠 쓴다. `questions/v0.3_crosscheck/`의 두 파일도 정답과 견줄 때 쓴 그대로 두고 고치지 않는다.
 - 질문 틀의 글을 고치면 질문을 읽어 다시 세는 정규식도 함께 고치고 원본 XML과 다시 견준다. v0.2의 정규식은 `tests/recount.py`에 있고 `uv run python tests/recount.py`로 견준다. v0.3의 정규식은 종류마다의 테스트 파일(`tests/test_questions_v03*.py`)에 있고 `uv run python tests/recount_v03.py`로 견준다.
 
 ## 유료 실행과 기록
@@ -46,7 +46,7 @@
 ## 평가 계획과 채점 규칙
 
 - 평가 계획과 채점 규칙은 판마다 굳힌다. v0.2의 평가 계획(`docs/evaluation_v0.2.md`의 본문)은 고치지 않는다. v0.2의 숫자를 낸 채점 규칙과 통과 기준은 태그 `v0.2`의 코드에 있다.
-- v0.3의 평가 계획은 `docs/evaluation_v0.3.md`다. 채점 규칙과 통과 기준(`questions/compare.py`, `questions/spec.py`의 `RowOrder`와 `MAX_ANY_ORDER_ROWS`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`), 두 실행을 견주는 규칙(`evaluate/paired.py`의 `ALPHA`, `RESAMPLES`, `SEED`, `TAIL`, `WRITTEN_RULES`와 판정하는 조건 `not_judged`)은 v0.3의 규칙으로 고쳐 쓴다. v0.3에서 시험 세트를 처음 돌린 뒤에는 계획의 본문과 이 규칙들을 고치지 않는다.
+- v0.3의 평가 계획은 `docs/evaluation_v0.3.md`다. 채점 규칙과 통과 기준(`questions/compare.py`, `questions/spec.py`의 `RowOrder`와 `MAX_ANY_ORDER_ROWS`, `evaluate/grade.py`, `evaluate/summary.py`의 `PASS_`로 시작하는 값과 `BROKEN`, `evaluate/causes.py`의 `CAUSES`), 두 실행을 견주는 규칙(`evaluate/paired.py`의 `ALPHA`, `RESAMPLES`, `SEED`, `TAIL`, `WRITTEN_RULES`와 판정하는 조건 `not_judged`)은 v0.3의 규칙으로 고쳐 쓴다. 시험 세트를 2026-12-30에 돌렸으므로 계획의 본문과 이 규칙들은 이제 고치지 않는다.
 - 값 하나가 같은지 가리는 규칙은 두 곳에 있다. 채점기의 `questions/compare.py`의 `same_value`와, 가짜 답 시험이 상수를 고르는 `evaluate/selfcheck.py`의 `_apart`다. 채점기가 틀렸을 때 시험까지 함께 틀리지 않게 일부러 따로 적은 것이므로, 규칙을 바꾸면 두 곳을 함께 고치고 하나로 합치지 않는다.
 - 시험 세트를 돌린 뒤의 예외는 코드가 평가 계획과 다르게 동작하는 것이 드러났을 때뿐이다. 작성자의 확인을 받아 코드를 계획에 맞추고, 고치기 전과 뒤의 숫자를 함께 적는다.
 
