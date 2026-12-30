@@ -11,7 +11,11 @@ v0.2는 그 DB에 SQL을 실행해 거래 질문에 답하는 에이전트다.
 - questions: 평가용 질문과 정답을 만들고 확인한다.
 - evaluate: 질문 세트로 에이전트를 돌려 기록하고 채점한다. run만 Claude API를 부른다.
 
+v0.3은 에이전트를 그대로 두고 더 어려운 질문 세트로 다시 잰다.
+- questions: v0.3의 문항(questions/v0.3/)을 만들고 확인한다. v0.2의 문항도 그대로 다룬다.
+- evaluate: compare가 끝난 두 실행을 문항끼리 견준다. 프롬프트의 판은 run의 --prompt-version으로 고른다.
+
 __version__은 태그를 단 판을 따른다. 다음 판의 태그를 달 때 올린다.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
