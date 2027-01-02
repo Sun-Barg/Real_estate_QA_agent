@@ -59,5 +59,5 @@
 ## 숫자와 문서
 
 - 측정하지 않은 숫자를 문서에 쓰지 않는다. 숫자에는 조건(판, 데이터의 지역과 기간, 실행한 날)을 붙인다.
-- README의 결과 숫자는 `python -m real_estate_qa_agent.report`와 `python -m real_estate_qa_agent.evaluate`의 `grade`, `compare`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 법령 검색의 숫자는 `search_eval grade`가 쓴 `results/v0.4/<실행 이름>_summary.md`에서 옮긴다. 채점이 보지 않는 답 글을 읽어 센 수는 평가 계획의 맨 아래 절('실행 뒤에 알게 된 것')에 적고 거기서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/<판>/<실행 이름>_causes.jsonl`뿐이다. `report`는 쓸 파일을 `--out`으로 받고 이미 있는 파일은 덮어쓰지 않는다. 지난 판의 결과 파일(`results/v0.1/`, `results/v0.2/`, `results/v0.3/`)은 다시 만들지 않는다.
+- README의 결과 숫자는 `python -m real_estate_qa_agent.report`, `python -m real_estate_qa_agent.law report`, `python -m real_estate_qa_agent.evaluate`의 `grade`, `compare`(`--out`)가 쓴 `results/` 아래 파일에서 옮긴다. 법령 검색의 숫자는 `search_eval grade`가 쓴 `results/v0.4/<실행 이름>_summary.md`에서 옮긴다. 채점이 보지 않는 답 글을 읽어 센 수는 평가 계획의 맨 아래 절('실행 뒤에 알게 된 것')에 적고 거기서 옮긴다. 결과 파일은 손으로 고치지 않는다. 손으로 쓰는 것은 틀린 답의 세부 원인을 적는 `results/<판>/<실행 이름>_causes.jsonl`뿐이다. `report`와 `law report`는 쓸 파일을 `--out`으로 받고 이미 있는 파일은 덮어쓰지 않는다. 지난 판의 결과 파일(`results/v0.1/`, `results/v0.2/`, `results/v0.3/`)은 다시 만들지 않는다.
 - 답이나 문서가 법률·세무 판단이나 투자 권유로 읽히지 않게 한다. 특정 개인을 찾거나 모아 보는 기능은 만들지 않는다.

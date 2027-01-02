@@ -35,6 +35,8 @@ COMMANDS: dict[str, tuple[ModuleType, str, list[str]]] = {
     "ingest fetch": (ingest, "run_fetch", ["fetch"]),
     "ingest load": (ingest, "run_load", ["load"]),
     "law fetch": (law_cli, "run_fetch", ["fetch"]),
+    "law load": (law_cli, "read_saved", ["load"]),
+    "law report": (law_cli, "read_laws", ["report", "--out", "never_written.md"]),
     "report": (report, "build_report", ["--out", "never_written.md"]),
     "search_eval check": (search_eval_cli, "load_questions", ["check", "dev"]),
     "search_eval grade": (search_eval_cli, "read_run", ["grade", "dev"]),

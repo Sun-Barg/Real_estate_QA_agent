@@ -91,6 +91,24 @@ def build_report(conn: psycopg.Connection, sql_paths: Sequence[Path], *, now: da
     return "\n".join(lines) + "\n"
 
 
+def refuse_existing(path: Path) -> None:
+    """있는 결과 파일은 어느 판의 숫자를 낸 근거일 수 있어 덮어쓰지 않는다."""
+    if path.exists():
+        raise IngestError(
+            f"이미 있는 파일입니다: {path.as_posix()}. 덮어쓰지 않습니다. --out에 다른 이름을 적어 주세요."
+        )
+
+
+def write_new(path: Path, text: str) -> None:
+    """결과 파일 하나를 새로 쓴다. "x"는 파일이 있으면 열지 않아, 먼저 본 뒤에 생긴 파일도 덮어쓰지 않는다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+    except FileExistsError:
+        raise IngestError(f"이미 있는 파일입니다: {path.as_posix()}. 덮어쓰지 않습니다.") from None
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m real_estate_qa_agent.report",
@@ -106,11 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = load_settings()
     configure_logging(settings.secrets())
     try:
-        # DB를 세기 전에 먼저 본다. 있는 결과 파일은 어느 판의 숫자를 낸 근거일 수 있어 덮어쓰지 않는다.
-        if args.out.exists():
-            raise IngestError(
-                f"이미 있는 파일입니다: {args.out.as_posix()}. 덮어쓰지 않습니다. --out에 다른 이름을 적어 주세요."
-            )
+        refuse_existing(args.out)  # DB를 세기 전에 먼저 본다
         sql_dir = args.sql_dir if args.sql_dir is not None else paths.from_root(DEFAULT_SQL_DIR)
         sql_paths = [sql_dir / name for name in REPORT_SQL]
         missing = [path.as_posix() for path in sql_paths if not path.is_file()]
@@ -118,13 +132,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise IngestError(f"SQL 파일을 찾지 못했습니다: {', '.join(missing)}.")
         with db.connect(settings.db) as conn:
             text = build_report(conn, sql_paths, now=datetime.now(KST))
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            # "x"는 파일이 있으면 열지 않는다. 위에서 본 뒤 DB를 세는 사이에 생긴 파일도 덮어쓰지 않는다.
-            with args.out.open("x", encoding="utf-8", newline="\n") as file:
-                file.write(text)
-        except FileExistsError:
-            raise IngestError(f"이미 있는 파일입니다: {args.out.as_posix()}. 덮어쓰지 않습니다.") from None
+        write_new(args.out, text)
     except IngestError as exc:
         log.error("%s", exc)
         return 1
