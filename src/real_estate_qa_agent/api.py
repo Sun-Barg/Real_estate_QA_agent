@@ -2,7 +2,7 @@
 
 지키는 것(데이터와 인증키 규칙, 결정 5):
 - 받은 단위는 저장소(data/raw/)에서 읽고 다시 요청하지 않는다.
-- 실제 요청 사이에 1초 이상 둔다(기술문서의 초당 최대 30 tps보다 훨씬 느리게).
+- 응답을 받은 뒤(실패했으면 실패한 뒤) 1초 이상 쉬고 다음 요청을 보낸다(기술문서의 초당 최대 30 tps보다 훨씬 느리게).
 - 어떤 오류에도 재시도하지 않는다. 한도 오류(22, 23)는 ApiLimitError로 알린다.
 - 한 번 실행에 보낼 요청 수에 상한을 둔다(하루 한도 10,000보다 아래).
 - 인증키는 URL에만 실리고, 오류 메시지에 들어갈 글자는 모두 redact()를 거친다.
@@ -69,7 +69,7 @@ class RtmsClient:
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self._cache = cache
+        self.cache = cache
         self._key = normalize_service_key(service_key)
         self._rows = rows_per_page
         self._interval = interval_s
@@ -79,7 +79,7 @@ class RtmsClient:
         self._clock = clock
         self._now = now
         self._http: httpx.Client | None = None
-        self._last_sent: float | None = None
+        self._last_done: float | None = None  # 앞 요청의 응답을 받았거나 실패한 때
         self.requests_sent = 0
 
     def __enter__(self) -> Self:
@@ -95,8 +95,8 @@ class RtmsClient:
 
     def fetch_unit(self, key: UnitKey) -> tuple[CachedUnit, bool]:
         """단위 하나를 받는다. 돌려주는 bool은 저장본에서 읽었는지 여부."""
-        if self._cache.has(key):
-            return self._cache.read(key), True
+        if self.cache.has(key):
+            return self.cache.read(key), True
 
         first_body, first = self._get_page(key, 1)
         total = first.total_count
@@ -115,7 +115,7 @@ class RtmsClient:
             raise DataFormatError(
                 f"{key}: API가 알려 준 전체 건수 {total}와 받은 항목 수 {item_count}가 다릅니다. 저장하지 않았습니다."
             )
-        unit = self._cache.write(key, bodies, total_count=total, rows_per_page=self._rows, fetched_at=self._now())
+        unit = self.cache.write(key, bodies, total_count=total, rows_per_page=self._rows, fetched_at=self._now())
         return unit, False
 
     def _client(self) -> httpx.Client:
@@ -124,9 +124,10 @@ class RtmsClient:
         return self._http
 
     def _wait_turn(self) -> None:
-        if self._last_sent is None:
+        """앞 요청이 끝난 때부터 간격을 잰다. 보낸 때부터 재면 응답이 늦을수록 덜 쉬고, 1초를 넘기면 쉬지 않는다."""
+        if self._last_done is None:
             return
-        remaining = self._interval - (self._clock() - self._last_sent)
+        remaining = self._interval - (self._clock() - self._last_done)
         if remaining > 0:
             self._sleep(remaining)
 
@@ -147,13 +148,14 @@ class RtmsClient:
             "pageNo": str(page_no),
             "numOfRows": str(self._rows),
         }
-        self._last_sent = self._clock()
         self.requests_sent += 1
         try:
             response = self._client().get(BASE_URL, params=params)
         except httpx.HTTPError as exc:
             message = redact(f"{key} {page_no}쪽 요청이 실패했습니다: {type(exc).__name__}: {exc}", [self._key])
             raise ApiError(None, message) from None
+        finally:
+            self._last_done = self._clock()
 
         body = response.content
         status = response.status_code
@@ -214,7 +216,7 @@ class RtmsClient:
         }
         name = f"{now:%Y%m%dT%H%M%S}Z_{key.lawd_cd}_{key.deal_ym}_p{page_no:03d}.json"
         try:
-            path = self._cache.write_error(name, record)
+            path = self.cache.write_error(name, record)
         except OSError as exc:
             return f"응답 원문은 남기지 못했습니다({type(exc).__name__})"
         return f"응답 원문을 {path.as_posix()}에 남겼습니다(인증키는 가렸습니다)"

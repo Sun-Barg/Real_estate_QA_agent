@@ -121,8 +121,7 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
     """model_factory는 테스트가 가짜 모델을 끼울 때만 준다(build_model과 같은 인자를 받는다)."""
     args = _parser().parse_args(argv)
     settings = load_settings()
-    secrets = (settings.model_key, settings.agent_db.password, settings.db.password, settings.service_key)
-    configure_logging(secrets)
+    configure_logging(settings.secrets())
     # Windows에서 출력이 파일이나 파이프로 가면 cp949로 쓸 수 없는 글자에서 멈춘다. 그런 글자만 바꿔 쓴다.
     stdout: Any = sys.stdout
     if hasattr(stdout, "reconfigure"):

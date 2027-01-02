@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from fakes import items_for, unit_with
+from fakes import FETCHED_AT, items_for, make_page, unit_with
 from psycopg import sql
 
 from real_estate_qa_agent import db
@@ -99,6 +100,17 @@ def test_same_unit_twice_leaves_one_copy(conn: psycopg.Connection) -> None:
     assert count(conn, "SELECT count(DISTINCT load_id) FROM apt_trade") == 1
     assert count(conn, "SELECT max(load_id) FROM apt_trade") == second > first
     assert count(conn, "SELECT count(*) FROM load_log") == 2  # 적재 기록은 쌓인다
+
+
+def test_load_log_says_which_original_was_loaded(conn: psycopg.Connection) -> None:
+    """적재 기록은 행이 어느 원본에서 왔는지의 근거다. 해시는 쪽마다 길이(8바이트)와 본문을 이어 여기서 따로 구한다."""
+    unit, trades = unit_with(A, items_for(A, 3))
+    unit = replace(unit, pages=(*unit.pages, make_page([], total_count=3, page_no=2)))
+    load_id = db.replace_unit(conn, unit, trades)
+    original = b"".join(len(body).to_bytes(8, "big") + body for body in unit.pages)
+    assert conn.execute(
+        "SELECT load_id, lawd_cd, deal_ym, fetched_at, total_count, row_count, page_count, source_sha256 FROM load_log"
+    ).fetchall() == [(load_id, "11110", "202407", FETCHED_AT, 3, 3, 2, hashlib.sha256(original).hexdigest())]
 
 
 def test_reloading_one_unit_leaves_others_alone(conn: psycopg.Connection) -> None:

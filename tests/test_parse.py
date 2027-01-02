@@ -188,6 +188,20 @@ def test_unexpected_body_is_format_error(body: bytes) -> None:
         parse_envelope(body)
 
 
+@pytest.mark.parametrize("total", ["", "<totalCount> </totalCount>"])
+def test_page_without_a_total_count_is_format_error(total: str) -> None:
+    """전체 건수는 몇 쪽을 더 받을지와 다 받았는지를 정하는 값이다. 없으면 0건으로 보지 않고 멈춘다."""
+    body = make_page([make_item()]).replace(b"<totalCount>1</totalCount>", total.encode())
+    with pytest.raises(DataFormatError, match="<totalCount>가 없습니다"):
+        parse_envelope(body)
+
+
+def test_total_count_must_be_a_number() -> None:
+    body = make_page([make_item()]).replace(b"<totalCount>1</totalCount>", b"<totalCount>many</totalCount>")
+    with pytest.raises(DataFormatError, match="<totalCount> 값 'many'"):
+        parse_envelope(body)
+
+
 def test_empty_items() -> None:
     envelope = parse_envelope(make_page([], total_count=0))
     assert envelope.items == ()

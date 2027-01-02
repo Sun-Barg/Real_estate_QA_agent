@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
 from fakes import FAKE_AGENT_PASSWORD, FAKE_DB_PASSWORD, FAKE_KEY, FAKE_MODEL_KEY, FAKE_OTHER_MODEL_KEY
 
-from real_estate_qa_agent.config import MODEL_KEY_ENV, load_settings
+from real_estate_qa_agent.config import MODEL_KEY_ENV, DbSettings, Settings, load_settings
 from real_estate_qa_agent.errors import IngestError
 
 REPO = Path(__file__).resolve().parents[1]
@@ -44,6 +45,19 @@ def test_defaults_when_nothing_is_set() -> None:
         None,
         None,
     )
+
+
+def test_every_hidden_setting_is_listed_as_a_secret() -> None:
+    """화면에 찍히지 않게 repr에서 뺀 값(키와 비밀번호)은 모두 가릴 값의 목록에도 있어야 한다.
+
+    새 키를 더하면서 secrets()에 적는 것을 잊으면 여기서 걸린다. 그 목록은 모든 명령이 로그 가리개에 넘긴다.
+    """
+    settings = load_settings(FULL)
+    hidden = [getattr(settings, field.name) for field in fields(Settings) if not field.repr]
+    for account in (settings.db, settings.agent_db):
+        hidden += [getattr(account, field.name) for field in fields(DbSettings) if not field.repr]
+    assert sorted(hidden) == sorted([FAKE_KEY, FAKE_MODEL_KEY, FAKE_DB_PASSWORD, FAKE_AGENT_PASSWORD])
+    assert sorted(settings.secrets()) == sorted(hidden)
 
 
 def test_agent_account_uses_the_same_host_port_and_database() -> None:

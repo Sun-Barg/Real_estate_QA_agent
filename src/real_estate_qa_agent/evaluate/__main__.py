@@ -334,7 +334,7 @@ def main(argv: Sequence[str] | None = None, *, model_factory: ModelFactory | Non
     args = _parser().parse_args(argv)
     args.model_factory = model_factory or build_model
     settings = load_settings()
-    configure_logging((settings.model_key, settings.agent_db.password, settings.db.password, settings.service_key))
+    configure_logging(settings.secrets())
     try:
         if args.command == "run":
             require_key(settings.model_key)

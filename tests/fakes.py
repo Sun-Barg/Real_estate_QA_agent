@@ -18,6 +18,7 @@ FAKE_DOTENV_MODEL_KEY = "FAKE-DOTENV-MODEL-KEY-for-tests"  # .env에 적힌 키 
 FAKE_DB_PASSWORD = "FAKE-DB-PASSWORD-for-tests"  # 설정 읽기 시험에만 쓴다. 이 값으로 DB에 접속하지 않는다.
 FAKE_AGENT_PASSWORD = "FAKE-AGENT-PASSWORD-for-tests"
 FAKE_QUOTED_SECRET = 'FAKE"QUOTED\\SECRET-for-tests'  # 따옴표와 역슬래시가 들어 JSON 글에서 모양이 달라지는 비밀 값
+FAKE_SPACED_SECRET = "FAKE SPACED SECRET-for-tests"  # 빈칸이 들어 URL에서 모양이 달라지는 비밀 값
 
 
 def make_item(**overrides: str | None) -> dict[str, str | None]:

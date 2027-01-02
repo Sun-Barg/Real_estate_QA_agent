@@ -5,7 +5,13 @@
 
 받기와 넣기를 나눈 이유: 넣는 쪽(XML 읽기, 형식 확인)을 고칠 때 API 트래픽을 다시 쓰지 않으려고.
 fetch만 인증키를 쓰고 네트워크에 나간다. load는 data/raw/만 읽는다.
-기간과 지역을 주지 않으면 결정 1의 범위(서울 25개 구, 계약월 2020-01 ~ 2026-10)를 쓴다.
+기간과 지역을 주지 않으면 결정 1의 범위(서울 25개 구, 계약월 2020-01 ~ 2026-10. scope.py)를 쓴다.
+
+종료 코드가 0이 아닌 때:
+
+- fetch: 오류로 멈췄을 때. 오류가 나면 그 자리에서 멈추고, 그때까지 받은 단위는 저장되어 있다.
+- load: 넣지 못한 단위가 하나라도 있을 때와, 저장본이 하나도 없어 넣은 것이 없을 때. 넣지 못한 단위는 모아서 끝에
+  알리고 나머지는 넣는다. 저장본이 일부만 없으면 경고하고 0으로 끝난다(받다가 멈춘 데까지 넣어 볼 수 있게).
 """
 
 from __future__ import annotations
@@ -15,22 +21,21 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import psycopg
 
-from . import db
+from . import db, scope
 from .api import DEFAULT_MAX_REQUESTS, RtmsClient
-from .cache import RawCache, UnitKey
+from .cache import CachedUnit, RawCache, UnitKey
 from .config import load_settings
-from .errors import ApiLimitError, DataFormatError, IngestError
+from .errors import ApiError, ApiLimitError, CacheError, DataFormatError, IngestError
 from .logs import configure_logging
-from .parse import item_to_trade, parse_envelope, unknown_tags
+from .parse import Trade, item_to_trade, parse_envelope, unknown_tags
 from .regions import SEOUL_GU, Region
 
 log = logging.getLogger("real_estate_qa_agent")
 
-DEFAULT_FROM = "2020-01"
-DEFAULT_TO = "2026-10"
 _MONTH = re.compile(r"^([0-9]{4})-(0[1-9]|1[0-2])$")
 
 
@@ -84,8 +89,36 @@ class LoadSummary:
     unknown_tags: set[str] = field(default_factory=set)
 
 
+def units_to_fetch(cache: RawCache, units: Sequence[UnitKey]) -> list[UnitKey]:
+    """units 가운데 저장본이 없어 새로 받아야 하는 것. 온전하지 않은 저장본 폴더가 있으면 모두 알리고 CacheError를 낸다."""
+    waiting: list[UnitKey] = []
+    broken = 0
+    for key in units:
+        try:
+            if not cache.has(key):
+                waiting.append(key)
+        except CacheError as exc:
+            log.error("%s", exc)
+            broken += 1
+    if broken:
+        raise CacheError(f"온전하지 않은 저장본 폴더가 {broken}개 있어 요청을 하나도 보내지 않고 멈췄습니다.")
+    return waiting
+
+
 def run_fetch(client: RtmsClient, units: Sequence[UnitKey]) -> FetchSummary:
-    """단위들을 차례로 받는다. 오류가 나면 그 자리에서 멈춘다(이미 받은 단위는 저장되어 있다)."""
+    """단위들을 차례로 받는다. 오류가 나면 그 자리에서 멈춘다(이미 받은 단위는 저장되어 있다).
+
+    첫 요청을 보내기 전에 새로 받을 단위의 수를 알린다. 저장본이 있는 줄 알았는데 폴더나 기간을 잘못 적어 모두 다시
+    받는 일을 시작할 때 알아보게 하려는 것이다.
+    """
+    waiting = units_to_fetch(client.cache, units)
+    log.info(
+        "단위 %d개 가운데 저장본이 있는 것 %d개, 새로 받을 것 %d개. 저장본 폴더: %s",
+        len(units),
+        len(units) - len(waiting),
+        len(waiting),
+        client.cache.root.as_posix(),
+    )
     summary = FetchSummary()
     for number, key in enumerate(units, start=1):
         unit, cached = client.fetch_unit(key)
@@ -106,31 +139,49 @@ def run_fetch(client: RtmsClient, units: Sequence[UnitKey]) -> FetchSummary:
     return summary
 
 
+def _read_trades(unit: CachedUnit, key: UnitKey, unknown: set[str]) -> list[Trade]:
+    """저장본의 쪽들을 읽어 거래로 바꾼다. 기술문서에 없는 항목의 이름은 unknown에 더한다."""
+    trades: list[Trade] = []
+    for page_no, body in enumerate(unit.pages, start=1):
+        try:
+            envelope = parse_envelope(body)
+        except (ApiError, DataFormatError) as exc:
+            # fetch는 오류 응답을 저장본으로 두지 않는다. 여기서 ApiError가 나면 저장본이 바뀐 것이지 한도 오류가 아니다.
+            raise DataFormatError(f"{key} {page_no}쪽: 저장본이 정상 응답이 아닙니다: {exc}") from None
+        unknown.update(unknown_tags(envelope.items))
+        for item in envelope.items:
+            trades.append(item_to_trade(item, key, len(trades) + 1))
+    if len(trades) != unit.meta.total_count:
+        raise DataFormatError(f"{key}: 저장본의 항목 수 {len(trades)}가 전체 건수 {unit.meta.total_count}와 다릅니다")
+    return trades
+
+
 def run_load(conn: psycopg.Connection, cache: RawCache, units: Sequence[UnitKey]) -> LoadSummary:
-    """저장본을 읽어 단위째 바꿔 넣는다. 형식 오류가 난 단위는 넣지 않고 끝에 모아 알린다."""
+    """저장본을 읽어 단위째 바꿔 넣는다. 그 단위만의 문제로 넣지 못한 것은 모아 두고 다음 단위로 넘어간다.
+
+    그 단위만의 문제는 셋이다. 저장본이 온전하지 않을 때(CacheError), 형식이 가정과 다를 때(DataFormatError), DB의 열이나
+    제약이 받지 않는 값이 있을 때(DataError, IntegrityError). 연결이 끊긴 것처럼 다음 단위에서도 날 오류에서는 멈춘다.
+    넣지 못한 단위에 전에 넣은 행이 있으면 그대로 남는다(replace_unit은 통째로 바꾸거나 바꾸지 않는다).
+    """
     summary = LoadSummary()
     db.ensure_schema(conn, SEOUL_GU)
     with db.loader_lock(conn):
         for key in units:
-            if not cache.has(key):
-                summary.missing.append(key)
-                continue
-            unit = cache.read(key)
             try:
-                trades = []
-                for body in unit.pages:
-                    envelope = parse_envelope(body)
-                    summary.unknown_tags |= unknown_tags(envelope.items)
-                    for item in envelope.items:
-                        trades.append(item_to_trade(item, key, len(trades) + 1))
-                if len(trades) != unit.meta.total_count:
-                    raise DataFormatError(
-                        f"{key}: 저장본의 항목 수 {len(trades)}가 전체 건수 {unit.meta.total_count}와 다릅니다"
-                    )
-            except DataFormatError as exc:
+                if not cache.has(key):
+                    summary.missing.append(key)
+                    continue
+                unit = cache.read(key)
+                trades = _read_trades(unit, key, summary.unknown_tags)
+                db.replace_unit(conn, unit, trades)
+            except (CacheError, DataFormatError) as exc:
                 summary.failed.append((key, str(exc)))
                 continue
-            db.replace_unit(conn, unit, trades)
+            except (psycopg.DataError, psycopg.IntegrityError) as exc:
+                # str(exc)에는 걸린 행이나 값이 딸려 온다(DETAIL). 무엇에 걸렸는지만 적는다.
+                reason = exc.diag.message_primary or str(exc)
+                summary.failed.append((key, f"{key}: DB가 받지 않는 값이 있습니다: {reason}"))
+                continue
             summary.loaded += 1
             summary.rows += len(trades)
             if not trades:
@@ -138,7 +189,7 @@ def run_load(conn: psycopg.Connection, cache: RawCache, units: Sequence[UnitKey]
     return summary
 
 
-def _report_load(summary: LoadSummary) -> None:
+def _report_load(summary: LoadSummary, raw_dir: Path) -> None:
     log.info(
         "넣기 끝: 단위 %d개, 행 %d개. 넣지 못한 단위 %d개, 저장본 없는 단위 %d개, 0건 단위 %d개.",
         summary.loaded,
@@ -149,7 +200,13 @@ def _report_load(summary: LoadSummary) -> None:
     )
     for _key, reason in summary.failed:
         log.error("넣지 못함: %s", reason)
-    if summary.missing:
+    if summary.missing and not summary.loaded and not summary.failed:
+        log.error(
+            "저장본이 하나도 없어 넣은 것이 없습니다. 먼저 fetch를 돌리거나 기간과 지역, .env의 RAW_DIR을 확인하세요. "
+            "저장본을 찾은 폴더: %s",
+            raw_dir.as_posix(),
+        )
+    elif summary.missing:
         log.warning("저장본이 없어 건너뜀(먼저 fetch): %s", ", ".join(map(str, summary.missing)))
     if summary.empty:
         log.warning("거래가 0건인 단위(지역코드나 기간을 확인): %s", ", ".join(map(str, summary.empty)))
@@ -169,9 +226,14 @@ def _parser() -> argparse.ArgumentParser:
     ):
         command = commands.add_parser(name, help=help_text, description=help_text)
         command.add_argument(
-            "--from", dest="start", default=DEFAULT_FROM, help=f"시작 계약월 YYYY-MM (기본 {DEFAULT_FROM})"
+            "--from",
+            dest="start",
+            default=scope.FIRST_MONTH,
+            help=f"시작 계약월 YYYY-MM (기본 {scope.FIRST_MONTH})",
         )
-        command.add_argument("--to", dest="end", default=DEFAULT_TO, help=f"끝 계약월 YYYY-MM (기본 {DEFAULT_TO})")
+        command.add_argument(
+            "--to", dest="end", default=scope.LAST_MONTH, help=f"끝 계약월 YYYY-MM (기본 {scope.LAST_MONTH})"
+        )
         command.add_argument(
             "--region",
             action="append",
@@ -191,7 +253,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     settings = load_settings()
-    configure_logging(secrets=[settings.service_key, settings.db.password])
+    configure_logging(settings.secrets())
     try:
         units = build_units(month_range(args.start, args.end), select_regions(args.region))
         cache = RawCache(settings.raw_dir)
@@ -210,8 +272,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         with db.connect(settings.db) as conn:
             summary = run_load(conn, cache, units)
-        _report_load(summary)
-        return 1 if summary.failed else 0
+            mismatch = scope.fetched_on_mismatch(conn)
+        _report_load(summary, cache.root)
+        if mismatch:
+            log.warning("%s", mismatch)
+        return 0 if summary.loaded and not summary.failed else 1
     except ApiLimitError as exc:
         log.error("한도 오류로 멈췄습니다: %s", exc)
         log.error("받은 단위는 저장되어 있습니다. 한도가 풀린 뒤 같은 명령을 다시 실행하면 이어서 받습니다.")

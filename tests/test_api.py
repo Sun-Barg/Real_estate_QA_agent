@@ -21,6 +21,7 @@ from real_estate_qa_agent.cache import RawCache, UnitKey
 from real_estate_qa_agent.errors import (
     ApiError,
     ApiLimitError,
+    CacheError,
     DataFormatError,
     MissingKeyError,
     RequestBudgetError,
@@ -138,6 +139,31 @@ def test_pages_follow_total_count(make_client) -> None:
     assert unit.meta.page_files == ("page_001.xml", "page_002.xml", "page_003.xml")
 
 
+def test_answer_for_another_page_is_not_saved(make_client, tmp_path) -> None:
+    """서버가 쪽 번호를 무시하고 1쪽을 또 준 경우다. 건수는 맞아떨어져서 쪽 번호를 봐야만 안다."""
+    client, api = make_client(
+        [
+            ok(make_page(items(2), total_count=4, page_no=1, num_of_rows=2)),
+            ok(make_page(items(2), total_count=4, page_no=1, num_of_rows=2)),
+        ],
+        rows_per_page=2,
+    )
+    with pytest.raises(DataFormatError, match="2쪽을 요청했는데 1쪽이 왔습니다"):
+        client.fetch_unit(UNIT)
+    assert len(api.requests) == 2
+    assert not (tmp_path / "raw" / "11110" / "202407").exists()
+
+
+def test_folder_without_meta_stops_before_any_request(make_client, tmp_path) -> None:
+    """v0.3까지는 쪽을 모두 받은 뒤에야 멈춰서, 다시 돌릴 때마다 같은 요청이 나갔다."""
+    (tmp_path / "raw" / "11110" / "202407").mkdir(parents=True)
+    client, api = make_client([ok(make_page(items(1)))])
+    for _ in range(2):
+        with pytest.raises(CacheError, match=r"meta\.json이 없어"):
+            client.fetch_unit(UNIT)
+    assert (api.requests, client.requests_sent) == ([], 0)
+
+
 def test_zero_trades_is_one_request(make_client) -> None:
     client, api = make_client([ok(make_page([], total_count=0))])
     unit, _ = client.fetch_unit(UNIT)
@@ -222,16 +248,48 @@ def test_network_error_stops(tmp_path, fake_time: FakeTime) -> None:
     assert "FAKE" not in str(caught.value)
 
 
-def test_requests_are_at_least_one_second_apart(make_client, fake_time: FakeTime) -> None:
+@pytest.mark.parametrize("latency", [0.2, 3.0])  # 간격(1초)보다 빨리 온 응답과 늦게 온 응답
+def test_next_request_waits_one_second_after_the_answer(make_client, fake_time: FakeTime, latency: float) -> None:
+    """응답을 받은 때부터 1초를 쉰다. v0.3까지는 보낸 때부터 재서, 늦게 온 응답 뒤에는 쉬지 않고 다음 요청을 보냈다."""
     client, api = make_client(
         [ok(make_page(items(1), total_count=3, page_no=n, num_of_rows=1)) for n in (1, 2, 3)],
         rows_per_page=1,
     )
+    api.latency = latency
     client.fetch_unit(UNIT)
+    assert fake_time.sleeps == pytest.approx([1.0, 1.0])
     gaps = [b - a for a, b in zip(api.sent_at, api.sent_at[1:], strict=False)]
-    assert len(gaps) == 2
-    assert all(gap >= 1.0 for gap in gaps)
-    assert fake_time.sleeps == pytest.approx([0.8, 0.8])  # 응답에 0.2초 걸렸으니 0.8초 더 쉰다
+    assert gaps == pytest.approx([latency + 1.0] * 2)
+
+
+def test_only_the_rest_of_the_second_is_waited(make_client, fake_time: FakeTime) -> None:
+    client, _ = make_client([ok(make_page(items(1))), ok(make_page(items(1)))])
+    client.fetch_unit(UNIT)
+    fake_time.now += 0.7  # 받은 것을 저장하는 데 걸린 시간도 쉰 시간으로 친다
+    client.fetch_unit(UnitKey("11110", "202408"))
+    assert fake_time.sleeps == pytest.approx([0.3])
+
+
+def test_request_after_a_failed_one_also_waits(tmp_path, fake_time: FakeTime) -> None:
+    """응답을 받지 못하고 끝난 요청 뒤에도 쉰다. 지금 fetch는 오류에서 멈추지만 같은 클라이언트를 더 쓸 수는 있다."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        fake_time.now += 30.0
+        if request.url.params["DEAL_YMD"] == "202407":
+            raise httpx.ReadTimeout("no answer", request=request)
+        return ok(make_page(items(1)))
+
+    with RtmsClient(
+        RawCache(tmp_path / "raw"),
+        FAKE_KEY,
+        transport=httpx.MockTransport(answer),
+        sleep=fake_time.sleep,
+        clock=fake_time.clock,
+    ) as client:
+        with pytest.raises(ApiError):
+            client.fetch_unit(UNIT)
+        client.fetch_unit(UnitKey("11110", "202408"))
+    assert fake_time.sleeps == pytest.approx([1.0])
 
 
 def test_cache_hits_do_not_wait(make_client, fake_time: FakeTime) -> None:

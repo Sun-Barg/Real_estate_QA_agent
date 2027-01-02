@@ -8,6 +8,7 @@
 
 받은 쪽들을 먼저 '<계약월>.tmp' 폴더에 다 쓰고 meta.json을 마지막에 쓴 뒤 폴더 이름을 바꾼다.
 그래서 meta.json이 있는 단위 폴더는 끝까지 받은 것이고, 받다가 멈춘 단위는 폴더가 생기지 않는다.
+단위 폴더는 있는데 meta.json이 없으면 이 코드가 만든 모양이 아니다. 없는 것으로 보지 않고 CacheError로 알린다.
 
 오류로 끝난 응답은 단위로 저장하지 않고, 원문을 따로 '_errors' 폴더에 파일 하나씩 남긴다(api.py).
 
@@ -30,8 +31,8 @@ from .errors import CacheError
 META_FILE = "meta.json"
 # 오류 응답의 원문을 남기는 폴더. 단위 폴더는 숫자 5자리라 이름이 겹치지 않는다.
 ERROR_FOLDER = "_errors"
-_LAWD_CD = re.compile(r"^[0-9]{5}$")
-_DEAL_YM = re.compile(r"^[0-9]{4}(0[1-9]|1[0-2])$")
+_LAWD_CD = re.compile(r"[0-9]{5}")
+_DEAL_YM = re.compile(r"[0-9]{4}(0[1-9]|1[0-2])")
 
 
 @dataclass(frozen=True, order=True)
@@ -42,9 +43,9 @@ class UnitKey:
     deal_ym: str
 
     def __post_init__(self) -> None:
-        if not _LAWD_CD.match(self.lawd_cd):
+        if not _LAWD_CD.fullmatch(self.lawd_cd):
             raise ValueError(f"지역코드는 숫자 5자리여야 합니다: {self.lawd_cd!r}")
-        if not _DEAL_YM.match(self.deal_ym):
+        if not _DEAL_YM.fullmatch(self.deal_ym):
             raise ValueError(f"계약월은 YYYYMM 모양이어야 합니다: {self.deal_ym!r}")
 
     def __str__(self) -> str:
@@ -83,7 +84,20 @@ class RawCache:
         return self.root / key.lawd_cd / key.deal_ym
 
     def has(self, key: UnitKey) -> bool:
-        return (self.unit_dir(key) / META_FILE).is_file()
+        """끝까지 받은 저장본이 있는지. 폴더는 있는데 meta.json이 없으면 CacheError를 낸다.
+
+        손으로 meta.json만 지웠거나 폴더를 덜 지웠을 때 그렇게 된다. 저장본이 없는 것으로 보고 받으면, 쪽을 모두 받은
+        뒤에야 write()가 폴더가 있다고 거절하고 다시 돌릴 때마다 같은 요청이 나간다.
+        """
+        folder = self.unit_dir(key)
+        if (folder / META_FILE).is_file():
+            return True
+        if folder.exists():
+            raise CacheError(
+                f"{key}: 저장본 폴더는 있는데 {META_FILE}이 없어 끝까지 받은 것인지 알 수 없습니다({folder}). "
+                "폴더를 지운 뒤 fetch로 다시 받으세요."
+            )
+        return False
 
     def read(self, key: UnitKey) -> CachedUnit:
         folder = self.unit_dir(key)

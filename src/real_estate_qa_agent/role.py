@@ -132,7 +132,7 @@ def agent_role_problems(conn: psycopg.Connection) -> list[str]:
     names = ("superuser", "createdb", "createrole", "replication", "bypassrls")
     held = [label for label, value in zip(names, attributes, strict=True) if value]
     if held:
-        problems.append(f"계정 {user}이(가) 관리 권한을 갖고 있습니다: {', '.join(held)}")
+        problems.append(f"계정 {user}이(가) 관리 권한을 갖고 있습니다: {', '.join(held)}.")
     memberships = conn.execute(
         "SELECT granted.rolname FROM pg_auth_members m "
         "JOIN pg_roles granted ON granted.oid = m.roleid "
@@ -140,14 +140,14 @@ def agent_role_problems(conn: psycopg.Connection) -> list[str]:
         "WHERE me.rolname = current_user ORDER BY 1"
     ).fetchall()
     if memberships:
-        problems.append(f"계정 {user}이(가) 다른 역할에 들어 있습니다: {', '.join(row[0] for row in memberships)}")
+        problems.append(f"계정 {user}이(가) 다른 역할에 들어 있습니다: {', '.join(row[0] for row in memberships)}.")
 
     found = {(row[0], row[1], row[2]) for row in conn.execute(_PRIVILEGE_SQL)}
     expected = {(schema, relation, "SELECT") for relation in AGENT_RELATIONS}
     for _, relation, _ in sorted(expected - found):
         problems.append(f"{schema}.{relation}의 SELECT 권한이 없습니다.")
     for extra_schema, relation, privilege in sorted(found - expected):
-        problems.append(f"정한 것 밖의 권한이 있습니다: {extra_schema}.{relation}의 {privilege}")
+        problems.append(f"정한 것 밖의 권한이 있습니다: {extra_schema}.{relation}의 {privilege}.")
 
     creatable = conn.execute(
         "SELECT nspname FROM pg_namespace "
@@ -155,20 +155,27 @@ def agent_role_problems(conn: psycopg.Connection) -> list[str]:
         "AND has_schema_privilege(oid, 'CREATE') ORDER BY 1"
     ).fetchall()
     if creatable:
-        problems.append(f"스키마에 표를 만들 수 있습니다: {', '.join(row[0] for row in creatable)}")
+        problems.append(f"스키마에 표를 만들 수 있습니다: {', '.join(row[0] for row in creatable)}.")
     if conn.execute("SELECT has_database_privilege(current_database(), 'CREATE')").fetchone()[0]:
         problems.append("데이터베이스에 스키마를 만들 수 있습니다.")
     return problems
 
 
 def check_agent_role(conn: psycopg.Connection) -> None:
-    """agent_role_problems()가 무엇이든 찾으면 AgentSetupError로 멈춘다. 에이전트를 돌리기 전에 부른다."""
+    """agent_role_problems()가 무엇이든 찾으면 AgentSetupError로 멈춘다. 에이전트를 돌리기 전에 부른다.
+
+    확인은 모든 스키마를 보는데 ensure_agent_role()은 지금 스키마의 권한만 거둔다. 그래서 오류 글에 role이 고치지 못하는
+    것과 그때 할 일을 함께 적는다.
+    """
     problems = agent_role_problems(conn)
     if problems:
         raise AgentSetupError(
             "에이전트 계정의 권한이 정한 것과 다릅니다. "
             + " ".join(problems)
-            + " python -m real_estate_qa_agent.role 을 돌려 계정을 다시 맞추거나 .env의 REQA_AGENT_USER를 확인하세요."
+            + " 먼저 python -m real_estate_qa_agent.role 을 돌리세요. role은 지금 스키마에서 이 계정에 직접 준 권한만 다시 "
+            "맞춥니다. 돌려도 남는 것(다른 스키마나 데이터베이스에 준 권한, 다른 역할에 들어 있는 것, 관리 권한)은 .env의 "
+            "REQA_AGENT_USER에 새 이름을 적고 role을 다시 돌리면 없어집니다. 모두에게(PUBLIC) 준 권한은 새 계정에도 "
+            "남으니 적재 계정으로 거두세요(REVOKE ... FROM PUBLIC)."
         )
 
 
@@ -184,8 +191,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     settings = load_settings()
-    secrets = (settings.db.password, settings.agent_db.password, settings.service_key, settings.model_key)
-    configure_logging(secrets)
+    configure_logging(settings.secrets())
     name = settings.agent_db.user
     try:
         if not args.check:
@@ -199,7 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("%s", exc)
         return 1
     except psycopg.Error as exc:
-        log.error("DB 오류: %s", redact(str(exc).strip(), secrets))
+        log.error("DB 오류: %s", redact(str(exc).strip(), settings.secrets()))
         return 1
     return 0
 

@@ -69,6 +69,10 @@ class Settings:
     # 없어도 된다. 모델 API를 실제로 불러야 할 때(ask)만 필요하다.
     model_key: str | None = field(default=None, repr=False)
 
+    def secrets(self) -> tuple[str | None, ...]:
+        """화면과 로그에서 가릴 값 전부. 모든 명령이 이것을 configure_logging에 넘긴다. 새 키를 더하면 여기에도 더한다."""
+        return (self.model_key, self.service_key, self.agent_db.password, self.db.password)
+
 
 def read_env() -> dict[str, str]:
     """저장소 맨 위의 .env 값 위에 환경 변수를 덮은 사전. .env의 ${...}는 풀지 않는다."""

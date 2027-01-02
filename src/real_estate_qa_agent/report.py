@@ -104,7 +104,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     settings = load_settings()
-    configure_logging(secrets=[settings.service_key, settings.db.password])
+    configure_logging(settings.secrets())
     try:
         # DB를 세기 전에 먼저 본다. 있는 결과 파일은 어느 판의 숫자를 낸 근거일 수 있어 덮어쓰지 않는다.
         if args.out.exists():

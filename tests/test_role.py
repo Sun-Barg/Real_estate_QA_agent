@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import psycopg
@@ -94,6 +96,11 @@ def test_password_is_sent_as_a_scram_verifier_not_as_text(agent_db: AgentDb, mon
         ("GRANT SELECT ON load_log TO {}", "load_log의 SELECT"),
         ("GRANT INSERT ON apt_trade TO {}", "apt_trade의 INSERT"),
         ("GRANT UPDATE (apt_nm) ON apt_trade TO {}", "apt_trade의 UPDATE"),  # 열 하나에만 준 것도 잡는다
+        ("GRANT DELETE ON apt_trade TO {}", "apt_trade의 DELETE"),
+        ("GRANT TRUNCATE ON apt_trade TO {}", "apt_trade의 TRUNCATE"),
+        ("GRANT REFERENCES ON region TO {}", "region의 REFERENCES"),
+        ("GRANT TRIGGER ON apt_trade TO {}", "apt_trade의 TRIGGER"),
+        ("GRANT MAINTAIN ON apt_trade TO {}", "apt_trade의 MAINTAIN"),
         ("GRANT SELECT ON load_log TO PUBLIC", "load_log의 SELECT"),  # 모두에게 준 것도 잡는다
         ("GRANT CREATE ON SCHEMA {schema} TO {}", "표를 만들 수 있습니다"),
     ],
@@ -112,6 +119,62 @@ def test_extra_privileges_are_noticed_and_reset(agent_db: AgentDb, grant: str, e
         assert agent_role_problems(agent_db.agent) == []
 
 
+@pytest.fixture
+def other_schema(agent_db: AgentDb) -> Iterator[str]:
+    """표 하나가 든 다른 임시 스키마. 지금 스키마(agent_db.schema)는 그대로다."""
+    name = f"reqa_test_other_{uuid.uuid4().hex[:10]}"
+    agent_db.owner.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
+    try:
+        agent_db.owner.execute(sql.SQL("CREATE TABLE {} (x int)").format(sql.Identifier(name, "elsewhere")))
+        yield name
+    finally:
+        agent_db.owner.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+
+
+@pytest.mark.parametrize(
+    ("grant", "expected", "cleared_by_a_new_account"),
+    [
+        ("GRANT SELECT ON {other}.elsewhere TO {agent}", "elsewhere의 SELECT", True),
+        ("GRANT CREATE ON SCHEMA {other} TO {agent}", "표를 만들 수 있습니다: {other}", True),
+        ("GRANT CREATE ON DATABASE {database} TO {agent}", "데이터베이스에 스키마를 만들 수 있습니다", True),
+        ("GRANT SELECT ON {other}.elsewhere TO PUBLIC", "elsewhere의 SELECT", False),
+    ],
+)
+def test_what_a_reset_cannot_fix_is_explained(
+    agent_db: AgentDb, other_schema: str, grant: str, expected: str, cleared_by_a_new_account: bool
+) -> None:
+    """확인은 모든 스키마와 DB의 권한을 보는데 다시 맞추기는 지금 스키마의 것만 거둔다.
+
+    v0.3까지는 이때도 role을 돌리라고만 해서, 돌린 뒤에 같은 글로 다시 멈췄다. 오류 글이 말하는 두 길(새 계정, PUBLIC에서
+    거두기)이 실제로 듣는지도 본다.
+    """
+    names = {
+        "other": sql.Identifier(other_schema),
+        "agent": sql.Identifier(agent_db.user),
+        "database": sql.Identifier(agent_db.owner.info.dbname),
+    }
+    expected = expected.replace("{other}", other_schema)
+    agent_db.owner.execute(sql.SQL(grant).format(**names))
+    ensure_agent_role(agent_db.owner, agent_db.user, agent_db.password)
+    with pytest.raises(AgentSetupError) as caught:
+        check_agent_role(agent_db.agent)
+    message = str(caught.value)
+    assert expected in message
+    assert "지금 스키마에서 이 계정에 직접 준 권한만 다시 맞춥니다" in message
+    assert "REQA_AGENT_USER에 새 이름을 적고" in message and "REVOKE ... FROM PUBLIC" in message
+
+    renamed = replace(agent_db, user=f"reqa_test_agent_{uuid.uuid4().hex[:10]}")
+    try:
+        ensure_agent_role(renamed.owner, renamed.user, renamed.password)
+        with renamed.connect_agent() as fresh:
+            assert any(expected in problem for problem in agent_role_problems(fresh)) is not cleared_by_a_new_account
+            if not cleared_by_a_new_account:
+                agent_db.owner.execute(sql.SQL("REVOKE SELECT ON {other}.elsewhere FROM PUBLIC").format(**names))
+            assert agent_role_problems(fresh) == []
+    finally:
+        drop_role(agent_db.owner, renamed.user)
+
+
 def test_missing_select_is_noticed(agent_db: AgentDb) -> None:
     agent_db.owner.execute(sql.SQL("REVOKE SELECT ON region FROM {}").format(sql.Identifier(agent_db.user)))
     assert any("region의 SELECT 권한이 없습니다" in problem for problem in agent_role_problems(agent_db.agent))
@@ -122,6 +185,7 @@ def test_membership_in_another_role_is_noticed(agent_db: AgentDb) -> None:
     agent_db.owner.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(group)))
     try:
         agent_db.owner.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(group), sql.Identifier(agent_db.user)))
+        ensure_agent_role(agent_db.owner, agent_db.user, agent_db.password)  # 다시 맞춰도 소속은 남는다
         assert any(group in problem for problem in agent_role_problems(agent_db.agent))
     finally:
         drop_role(agent_db.owner, group)

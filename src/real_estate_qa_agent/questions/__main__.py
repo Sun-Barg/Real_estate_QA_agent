@@ -117,7 +117,7 @@ def _with_defaults(args: argparse.Namespace) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _with_defaults(_parser().parse_args(argv))
     settings = load_settings()
-    configure_logging((settings.agent_db.password, settings.db.password, settings.service_key, settings.model_key))
+    configure_logging(settings.secrets())
     try:
         with db.connect(settings.agent_db) as conn:
             db.check_db_locale(conn)
