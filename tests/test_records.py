@@ -50,11 +50,12 @@ def asked() -> tuple[AgentRun, Meter]:
 
 
 def test_decided_limits() -> None:
-    """v0.3 결정 13의 상한(v0.2의 30달러와 따로 센다)과 2026-12-22에 정한 것 3의 남겨 둘 돈.
+    """v0.4 결정 9의 상한(v0.2의 30달러, v0.3의 80달러와 따로 센다)과 2026-12-22에 정한 것 3의 남겨 둘 돈.
 
-    바꾸면 실행 조건이 바뀌므로 여기에도 적어 둔다. 장부의 자리는 tests/test_paths.py가 본다.
+    바꾸면 실행 조건이 바뀌므로 여기에도 적어 둔다. 장부의 자리는 tests/test_paths.py가 본다. 상한에서 멈추는지 보는 다른
+    시험들은 이 이름을 가져다 써서, 판을 올릴 때 숫자를 고칠 곳은 여기 하나다.
     """
-    assert (TOTAL_LIMIT_USD, RESERVE_USD, TOTAL_NAME) == (80, 1, "v0.3 전체")
+    assert (TOTAL_LIMIT_USD, RESERVE_USD, TOTAL_NAME) == (20, 1, "v0.4 전체")
 
 
 def test_record_holds_the_whole_run() -> None:

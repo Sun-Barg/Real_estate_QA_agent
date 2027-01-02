@@ -16,7 +16,7 @@ import httpx
 import pytest
 from fakes import FAKE_KEY, FakeTime, gateway_error, make_item, make_page
 
-from real_estate_qa_agent.api import BASE_URL, MAX_ERROR_BODY_CHARS, RtmsClient, normalize_service_key
+from real_estate_qa_agent.api import BASE_URL, RtmsClient, normalize_service_key
 from real_estate_qa_agent.cache import RawCache, UnitKey
 from real_estate_qa_agent.errors import (
     ApiError,
@@ -27,6 +27,7 @@ from real_estate_qa_agent.errors import (
     RequestBudgetError,
 )
 from real_estate_qa_agent.logs import configure_logging
+from real_estate_qa_agent.requester import MAX_ERROR_BODY_CHARS
 
 UNIT = UnitKey("11110", "202407")
 

@@ -1,6 +1,6 @@
 """적재 결과를 Markdown 파일 하나로 쓴다.
 
-    uv run python -m real_estate_qa_agent.report --out results/v0.3/load_summary.md
+    uv run python -m real_estate_qa_agent.report --out results/v0.4/load_summary.md
 
 sql/examples/의 요약 SQL을 정해진 순서로 돌리고, 쿼리 원문과 결과 표를 함께 적는다. README의 숫자는
 이 파일에서 옮긴다. Windows PowerShell 5.1의 리다이렉트(>, *>)는 UTF-16으로 저장하고 psql 출력의 한글이

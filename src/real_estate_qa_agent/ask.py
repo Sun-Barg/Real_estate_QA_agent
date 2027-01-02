@@ -5,12 +5,12 @@
 
 이 명령은 Claude API를 부른다. 요금이 나오고, .env의 REQA_ANTHROPIC_API_KEY가 필요하다. 질문과 SQL 결과가
 Anthropic의 API로 나간다. 공공데이터포털에는 요청하지 않는다. 질문마다 기록 한 줄이 이 PC의
-data/runs/v0.3/ask/records.jsonl에 남는다(records.py).
+data/runs/v0.4/ask/records.jsonl에 남는다(records.py).
 
 모델을 부르기 전에 확인하는 것(하나라도 어긋나면 부르지 않고 멈춘다):
 
 - 모델 키가 있고 환경 변수가 요청의 인증 머리를 바꾸지 않으며(model.require_key), 모델이 가격표(pricing.py)에 있다.
-- 평가 실행까지 합쳐 이 판(v0.3)에 쓴 돈이 상한에서 1달러 넘게 떨어져 있다(records.budget_refusal).
+- 평가 실행까지 합쳐 이 판(v0.4)에 쓴 돈이 상한에서 1달러 넘게 떨어져 있다(records.budget_refusal).
 - DB의 글자 정렬 규칙이 정한 것(내장 C.UTF-8)이다.
 - 접속한 계정이 세 표의 SELECT만 가진 읽기 전용 계정이다(role.check_agent_role).
 

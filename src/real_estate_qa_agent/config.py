@@ -1,6 +1,6 @@
 """설정 읽기.
 
-인증키(공공데이터포털, 모델 API)와 DB 비밀번호는 환경 변수나 저장소에 올리지 않는 .env 파일에서만 읽는다.
+인증키(공공데이터포털, 법제처, 모델 API)와 DB 비밀번호는 환경 변수나 저장소에 올리지 않는 .env 파일에서만 읽는다.
 같은 이름이 둘 다 있으면 환경 변수가 이긴다. .env는 저장소 맨 위의 것만 읽는다(paths.py). v0.2까지는 명령을 돌린
 폴더부터 위로 찾아서, 다른 과제의 폴더에서 돌리면 그 과제의 .env를 읽었다.
 
@@ -64,14 +64,15 @@ class Settings:
     agent_db: DbSettings
     # 절대 경로다. RAW_DIR을 상대 경로로 적으면 저장소 맨 위에서 읽는다.
     raw_dir: Path
-    # 없어도 된다. API에 실제로 요청해야 할 때만 필요하다.
+    # 없어도 된다. API에 실제로 요청해야 할 때만 필요하다. 앞의 것은 공공데이터포털(ingest fetch), 뒤의 것은 법제처(law fetch).
     service_key: str | None = field(default=None, repr=False)
+    law_key: str | None = field(default=None, repr=False)
     # 없어도 된다. 모델 API를 실제로 불러야 할 때(ask)만 필요하다.
     model_key: str | None = field(default=None, repr=False)
 
     def secrets(self) -> tuple[str | None, ...]:
         """화면과 로그에서 가릴 값 전부. 모든 명령이 이것을 configure_logging에 넘긴다. 새 키를 더하면 여기에도 더한다."""
-        return (self.model_key, self.service_key, self.agent_db.password, self.db.password)
+        return (self.model_key, self.service_key, self.law_key, self.agent_db.password, self.db.password)
 
 
 def read_env() -> dict[str, str]:
@@ -117,5 +118,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         ),
         raw_dir=paths.from_root(get("RAW_DIR", "data/raw")),
         service_key=get("DATA_GO_KR_SERVICE_KEY"),
+        law_key=get("LAW_GO_KR_OC"),
         model_key=get(MODEL_KEY_ENV),
     )

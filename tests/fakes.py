@@ -12,6 +12,7 @@ from real_estate_qa_agent.cache import CachedUnit, UnitKey, UnitMeta
 from real_estate_qa_agent.parse import Trade, item_to_trade, parse_envelope
 
 FAKE_KEY = "FAKE+KEY/for=tests"  # 가짜 키. '+', '/', '='로 URL 인코딩을 시험한다.
+FAKE_LAW_KEY = "FAKE-LAW-KEY-for-tests"  # 가짜 법제처 인증값(OC)
 FAKE_MODEL_KEY = "FAKE-MODEL-KEY-for-tests"  # 가짜 모델 API 키. 실제 키의 모양을 따르지 않는다.
 FAKE_OTHER_MODEL_KEY = "FAKE-OTHER-PROJECT-KEY-for-tests"  # 다른 과제가 터미널에 넣어 둔 키 노릇을 하는 가짜 값
 FAKE_DOTENV_MODEL_KEY = "FAKE-DOTENV-MODEL-KEY-for-tests"  # .env에 적힌 키 노릇을 하는 가짜 값

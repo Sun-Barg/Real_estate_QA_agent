@@ -26,7 +26,7 @@ from real_estate_qa_agent.evaluate.runner import Budget, Job, Runner, attempts, 
 from real_estate_qa_agent.graph import Agent
 from real_estate_qa_agent.meter import CallFailure, Meter
 from real_estate_qa_agent.model import DEFAULT_MODEL
-from real_estate_qa_agent.records import append_record, read_records
+from real_estate_qa_agent.records import TOTAL_LIMIT_USD, TOTAL_NAME, append_record, read_records
 from real_estate_qa_agent.report import KST
 from real_estate_qa_agent.sqltool import SqlResult
 
@@ -139,7 +139,7 @@ def test_screen_shows_numbers_but_not_the_question_or_the_answer(
     replies = [ours(ai_sql("SELECT 비밀")), ours(ai_text(answer_json(answer_text="비밀 답", rows=[["비밀 값"]])))]
     bench.run(replies, jobs=make_jobs(QUESTIONS[:1], 1), tool=tool, limit="3")
     assert "[1/1] A01 1회차: 답, " in caplog.text
-    assert "SQL 1번, 0.0200달러 (이 실행 0.02/3달러, v0.3 전체 0.02/80달러)" in caplog.text
+    assert f"SQL 1번, 0.0200달러 (이 실행 0.02/3달러, {TOTAL_NAME} 0.02/{TOTAL_LIMIT_USD}달러)" in caplog.text
     assert "질문 글" not in caplog.text and "비밀" not in caplog.text
 
 
@@ -177,12 +177,16 @@ def test_started_question_runs_to_its_end(bench: Bench) -> None:
     assert [record["outcome"] for record in bench.records] == ["answer"]
 
 
+# 이 판의 상한까지 1달러가 남지 않아 멈추는 때의 글. 시험들은 0.99달러가 남은 데서 멈춘다.
+STOPPED_AT_THE_TOTAL = f"{TOTAL_NAME}의 상한 {TOTAL_LIMIT_USD}달러까지 1달러가 남지 않았습니다(쓴 돈 {float(TOTAL_LIMIT_USD) - 0.99:.2f}달러)"
+
+
 def test_total_limit_counts_every_run_and_ask(bench: Bench) -> None:
-    for name, cost in (("pilot", 70.0), ("ask", 9.0)):
+    for name, cost in (("pilot", float(TOTAL_LIMIT_USD) - 10), ("ask", 9.0)):
         append_record(bench.root / name / "records.jsonl", {"cost_usd": cost})
     stopped = bench.run([answer()], limit="10")
-    # 79달러에서는 1달러가 남아 하나를 시작하고, 79.01달러에서 멈춘다.
-    assert stopped == "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.01달러)"
+    # 1달러가 남아 하나를 시작하고, 그 하나에 0.01달러를 쓴 뒤에 멈춘다.
+    assert stopped == STOPPED_AT_THE_TOTAL
     assert len(bench.records) == 1
 
 
@@ -200,10 +204,10 @@ def test_limit_of_the_run_is_checked_before_a_retry_too(bench: Bench) -> None:
 
 
 def test_limit_of_the_version_is_checked_before_a_retry_too(bench: Bench) -> None:
-    append_record(bench.root / "ask" / "records.jsonl", {"cost_usd": 78.99})
+    append_record(bench.root / "ask" / "records.jsonl", {"cost_usd": float(TOTAL_LIMIT_USD) - 1.01})
     stopped = bench.run([api_error(), answer(), answer(), answer()], jobs=make_jobs(QUESTIONS[:3], 1), limit="10")
-    # 78.99 → 79.00 → 79.01달러. 다시 묻기 전에 0.99달러만 남았다.
-    assert stopped == "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.01달러)"
+    # 남은 돈이 1.01 → 1.00 → 0.99달러다. 다시 묻기 전에 0.99달러만 남았다.
+    assert stopped == STOPPED_AT_THE_TOTAL
     assert bench.places == [("A01", 1, 1), ("A02", 1, 1), ("B01", 1, 1)]
     assert len(bench.model.calls) == 3
 

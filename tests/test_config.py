@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
-from fakes import FAKE_AGENT_PASSWORD, FAKE_DB_PASSWORD, FAKE_KEY, FAKE_MODEL_KEY, FAKE_OTHER_MODEL_KEY
+from fakes import (
+    FAKE_AGENT_PASSWORD,
+    FAKE_DB_PASSWORD,
+    FAKE_KEY,
+    FAKE_LAW_KEY,
+    FAKE_MODEL_KEY,
+    FAKE_OTHER_MODEL_KEY,
+)
 
 from real_estate_qa_agent.config import MODEL_KEY_ENV, DbSettings, Settings, load_settings
 from real_estate_qa_agent.errors import IngestError
@@ -23,6 +30,7 @@ FULL = {
     "REQA_AGENT_USER": "reader",
     "REQA_AGENT_PASSWORD": FAKE_AGENT_PASSWORD,
     "DATA_GO_KR_SERVICE_KEY": FAKE_KEY,
+    "LAW_GO_KR_OC": FAKE_LAW_KEY,
     "REQA_ANTHROPIC_API_KEY": FAKE_MODEL_KEY,
     "RAW_DIR": "somewhere/raw",
 }
@@ -39,12 +47,7 @@ def test_defaults_when_nothing_is_set() -> None:
     assert settings.agent_db.user == "reqa_agent"
     assert settings.raw_dir == REPO / "data" / "raw"  # 명령을 돌린 폴더가 아니라 저장소 맨 위에서 구한다
     # 키와 비밀번호는 없어도 읽기는 된다. 필요한 명령이 쓸 때 멈춘다.
-    assert (settings.service_key, settings.model_key, settings.db.password, settings.agent_db.password) == (
-        None,
-        None,
-        None,
-        None,
-    )
+    assert set(settings.secrets()) == {None}
 
 
 def test_every_hidden_setting_is_listed_as_a_secret() -> None:
@@ -56,7 +59,7 @@ def test_every_hidden_setting_is_listed_as_a_secret() -> None:
     hidden = [getattr(settings, field.name) for field in fields(Settings) if not field.repr]
     for account in (settings.db, settings.agent_db):
         hidden += [getattr(account, field.name) for field in fields(DbSettings) if not field.repr]
-    assert sorted(hidden) == sorted([FAKE_KEY, FAKE_MODEL_KEY, FAKE_DB_PASSWORD, FAKE_AGENT_PASSWORD])
+    assert sorted(hidden) == sorted([FAKE_KEY, FAKE_LAW_KEY, FAKE_MODEL_KEY, FAKE_DB_PASSWORD, FAKE_AGENT_PASSWORD])
     assert sorted(settings.secrets()) == sorted(hidden)
 
 
@@ -75,7 +78,7 @@ def test_agent_account_uses_the_same_host_port_and_database() -> None:
         "user": "reader",
         "password": FAKE_AGENT_PASSWORD,
     }
-    assert (settings.service_key, settings.model_key) == (FAKE_KEY, FAKE_MODEL_KEY)
+    assert (settings.service_key, settings.law_key, settings.model_key) == (FAKE_KEY, FAKE_LAW_KEY, FAKE_MODEL_KEY)
     assert settings.raw_dir == REPO / "somewhere" / "raw"
 
 
@@ -107,7 +110,7 @@ def test_blank_values_count_as_missing() -> None:
 
 def test_keys_and_passwords_do_not_show_when_settings_are_printed() -> None:
     shown = repr(load_settings(FULL))
-    for secret in (FAKE_DB_PASSWORD, FAKE_AGENT_PASSWORD, FAKE_KEY, FAKE_MODEL_KEY):
+    for secret in (FAKE_DB_PASSWORD, FAKE_AGENT_PASSWORD, FAKE_KEY, FAKE_LAW_KEY, FAKE_MODEL_KEY):
         assert secret not in shown
 
 
@@ -134,5 +137,5 @@ def test_example_file_has_the_names_the_code_reads() -> None:
     load_settings(asked)
     example = dotenv_values(REPO / ".env.example", interpolate=False)
     assert set(example) == asked.names
-    secrets = ("DATA_GO_KR_SERVICE_KEY", "POSTGRES_PASSWORD", "REQA_AGENT_PASSWORD", MODEL_KEY_ENV)
+    secrets = ("DATA_GO_KR_SERVICE_KEY", "LAW_GO_KR_OC", "POSTGRES_PASSWORD", "REQA_AGENT_PASSWORD", MODEL_KEY_ENV)
     assert [example[name] for name in secrets] == [""] * len(secrets)  # 저장소에는 값이 빈 예시만 둔다

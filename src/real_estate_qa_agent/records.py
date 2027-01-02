@@ -1,11 +1,11 @@
 """실행 기록: 한 줄이 질문 하나의 실행 하나인 JSONL(v0.2 결정 10, 11).
 
-    data/runs/v0.3/<실행 이름>/records.jsonl    평가 실행(evaluate run)이 쓴다
-    data/runs/v0.3/ask/records.jsonl            ask가 쓴다
-    data/runs/v0.3/lost/records.jsonl           깨져서 뺀 줄에 쓴 돈을 손으로 적는다(CLAUDE.md)
+    data/runs/v0.4/<실행 이름>/records.jsonl    평가 실행(evaluate run)이 쓴다
+    data/runs/v0.4/ask/records.jsonl            ask가 쓴다
+    data/runs/v0.4/lost/records.jsonl           깨져서 뺀 줄에 쓴 돈을 손으로 적는다(CLAUDE.md)
 
-- 폴더는 저장소 맨 위에서 구한다(paths.runs_dir). 판마다 폴더가 따로이고 쓴 돈도 따로 센다. v0.2의 기록은
-  data/runs/v0.2/에 그대로 있고 이 코드는 그것을 읽지도 고치지도 않는다.
+- 폴더는 저장소 맨 위에서 구한다(paths.runs_dir). 판마다 폴더가 따로이고 쓴 돈도 따로 센다. 지난 판의 기록은
+  data/runs/v0.2/와 data/runs/v0.3/에 그대로 있고 이 코드는 그것을 읽지도 고치지도 않는다.
 - 질문이 끝날 때마다 한 줄을 덧붙이고 바로 디스크에 내린다. 이미 쓴 줄은 고치지 않는다. 채점 결과도 여기에 되쓰지
   않고 따로 둔다(evaluate grade). 기록은 돈을 내고 얻은 것이고 채점은 언제든 다시 할 수 있다.
 - 이 판에 쓴 돈은 이 폴더 아래 모든 기록의 cost_usd를 더한 것이다. 장부를 따로 두면 둘이 어긋날 수 있다. 저장소를
@@ -36,9 +36,9 @@ RECORDS_FILE = "records.jsonl"
 ASK_RUN = "ask"  # ask의 기록이 들어가는 폴더 이름. 평가 실행은 이 이름을 쓸 수 없다
 LOST_RUN = "lost"  # 깨져서 뺀 줄에 쓴 돈을 적어 두는 폴더 이름. 평가 실행은 이 이름도 쓸 수 없다
 
-# 이 판 전체에 쓰기로 한 돈(v0.3 결정 13. v0.2의 30달러와 따로 센다). 시범, dev, 시험, v0.2의 문항을 다시 묻는 실행,
-# ask를 모두 더해 견준다.
-TOTAL_LIMIT_USD = Decimal(80)
+# 이 판 전체에 쓰기로 한 돈(v0.4 결정 9. v0.2의 30달러, v0.3의 80달러와 따로 센다). 평가 실행과 ask를 모두 더해 견준다.
+# v0.4는 에이전트를 재지 않아 유료 실행의 계획이 없다. 생기면 돌리기 전에 작성자에게 묻는다.
+TOTAL_LIMIT_USD = Decimal(20)
 TOTAL_NAME = f"{RUN_VERSION} 전체"  # 상한에 닿았을 때와 쓴 돈을 알릴 때 이 판의 합을 부르는 이름
 # 상한까지 이만큼 남지 않았으면 질문을 새로 시작하지 않는다. 시작한 질문은 끝까지 돌리므로 질문 하나가 이보다 비싸면
 # 상한을 조금 넘을 수 있다. 그때는 Console의 월 한도가 막는다.

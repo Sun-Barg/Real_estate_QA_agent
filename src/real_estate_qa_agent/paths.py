@@ -5,8 +5,8 @@ src/real_estate_qa_agent/ 아래에 있고, 두 단계 위가 저장소 맨 위�
 
     .env                      설정 파일(config.py)
     data/raw/                 받은 응답의 저장본(RAW_DIR이 상대 경로일 때)
-    data/runs/v0.3/           실행 기록. 쓴 돈도 여기서 센다(records.py)
-    results/v0.3/             저장소에 올리는 결과와 손으로 붙이는 원인 파일(evaluate/causes.py)
+    data/runs/v0.4/           실행 기록. 쓴 돈도 여기서 센다(records.py)
+    results/v0.4/             저장소에 올리는 결과와 손으로 붙이는 원인 파일(evaluate/causes.py)
     questions/, data/review/  문항 파일과 검수용 글의 기본 자리
     sql/examples/             report가 돌리는 SQL의 기본 자리
 
@@ -21,9 +21,9 @@ from pathlib import Path
 
 from .errors import RepoRootError
 
-# 실행 기록(data/runs/)과 결과(results/)를 두는 판. 쓴 돈은 판마다 따로 센다. v0.2의 기록과 결과는 data/runs/v0.2/와
-# results/v0.2/에 그대로 있고, 그 숫자를 다시 내려면 태그 v0.2의 코드를 쓴다.
-RUN_VERSION = "v0.3"
+# 실행 기록(data/runs/)과 결과(results/)를 두는 판. 쓴 돈은 판마다 따로 센다. 지난 판(v0.2, v0.3)의 기록과 결과는 그 판의
+# 폴더에 그대로 있고, 그 숫자를 다시 내려면 그 판의 태그로 돌아가 그때의 코드를 쓴다.
+RUN_VERSION = "v0.4"
 
 
 def repo_root() -> Path:

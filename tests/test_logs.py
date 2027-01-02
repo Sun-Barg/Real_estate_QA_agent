@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
 import os
 import subprocess
@@ -28,6 +29,7 @@ ENCODED_KEY = "FAKE%2BKEY%2Ffor%3Dtests"  # FAKE_KEY를 URL에 넣을 때의 모
         ENCODED_KEY,
         "FAKE%2bKEY%2ffor%3dtests",  # 소문자로 적은 퍼센트 인코딩
         r"FAKE+KEY\/for=tests",  # 빗금을 \/로 적는 JSON
+        r"FAKE\u002BKEY/for\u003dtests",  # 글자를 번호로 적는 JSON
         "FAKE&#43;KEY&#x2F;for&#x3d;tests",  # XML과 HTML의 엔티티
     ],
 )
@@ -67,8 +69,29 @@ def test_other_text_is_left_alone() -> None:
     assert redact(text, [FAKE_KEY, None, ""]) == text
 
 
-def test_service_key_parameter_is_masked_without_knowing_the_key() -> None:
-    assert redact("https://x/?serviceKey=abc%2B&pageNo=1") == "https://x/?serviceKey=***&pageNo=1"
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("https://x/?serviceKey=abc%2B&pageNo=1", "https://x/?serviceKey=***&pageNo=1"),
+        ("https://x/?OC=abc&target=eflaw", "https://x/?OC=***&target=eflaw"),
+        ("https://x/?target=eflaw&OC=abc", "https://x/?target=eflaw&OC=***"),
+        ("<a>/x?target=eflaw&amp;OC=abc&amp;MST=1</a>", "<a>/x?target=eflaw&amp;OC=***&amp;MST=1</a>"),
+        (
+            "https://x/?DOC=abc, OC=abc",
+            "https://x/?DOC=abc, OC=abc",
+        ),  # 주소의 인자가 아니면 두 글자만으로 가리지 않는다
+    ],
+)
+def test_key_parameter_is_masked_without_knowing_the_key(text: str, masked: str) -> None:
+    assert redact(text) == masked
+
+
+def test_json_can_still_be_read_after_the_key_at_the_end_of_an_address_is_masked() -> None:
+    text = json.dumps({"글": '<a href="https://x/?OC=a/b">1</a> <a href="https://x/?serviceKey=a/b">2</a>'})
+    for written in (text, text.replace("/", r"\/")):
+        assert json.loads(redact(written)) == {
+            "글": '<a href="https://x/?OC=***">1</a> <a href="https://x/?serviceKey=***">2</a>'
+        }
 
 
 def test_traceback_attached_to_a_log_record_is_masked() -> None:

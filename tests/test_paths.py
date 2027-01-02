@@ -47,16 +47,16 @@ def test_root_is_the_folder_of_this_repository() -> None:
 
 def test_decided_folders_of_this_version() -> None:
     """v0.3 결정 10. 기록과 결과는 판마다 폴더가 따로이고 쓴 돈도 따로 센다. 바꾸면 돈을 세는 곳이 바뀐다."""
-    assert paths.RUN_VERSION == "v0.3"
-    assert repository_runs_dir() == REPO / "data" / "runs" / "v0.3"
-    assert repository_results_dir() == REPO / "results" / "v0.3"
+    assert paths.RUN_VERSION == "v0.4"
+    assert repository_runs_dir() == REPO / "data" / "runs" / "v0.4"
+    assert repository_results_dir() == REPO / "results" / "v0.4"
 
 
 def test_folders_do_not_follow_the_folder_the_command_runs_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """상대 경로면 다른 폴더에서 돌린 명령이 장부를 따로 만들고, 거기에 쓴 돈이 상한에서 빠진다."""
     monkeypatch.chdir(tmp_path)
-    assert repository_runs_dir() == REPO / "data" / "runs" / "v0.3"
-    assert repository_results_dir() == REPO / "results" / "v0.3"
+    assert repository_runs_dir() == REPO / "data" / "runs" / paths.RUN_VERSION
+    assert repository_results_dir() == REPO / "results" / paths.RUN_VERSION
     assert paths.from_root("questions/v0.3") == REPO / "questions" / "v0.3"
     assert paths.from_root(Path("sql/examples")) == REPO / "sql" / "examples"
 

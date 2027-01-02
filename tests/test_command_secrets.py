@@ -14,12 +14,13 @@ from types import ModuleType
 import psycopg
 import pytest
 from conftest import AgentDb
-from fakes import FAKE_KEY, FAKE_MODEL_KEY
+from fakes import FAKE_KEY, FAKE_LAW_KEY, FAKE_MODEL_KEY
 
 from real_estate_qa_agent import ingest, report, role
 from real_estate_qa_agent.config import load_settings
 from real_estate_qa_agent.errors import AgentSetupError
 from real_estate_qa_agent.evaluate import __main__ as evaluate_cli
+from real_estate_qa_agent.law import __main__ as law_cli
 from real_estate_qa_agent.questions import __main__ as questions_cli
 
 # 명령마다 비밀 값이 든 오류를 낼 자리. 에이전트 계정을 쓰는 명령은 DB에 붙은 뒤 그 계정의 권한을 확인하고
@@ -32,24 +33,26 @@ COMMANDS: dict[str, tuple[ModuleType, str, list[str]]] = {
     "role --check": (role, "check_agent_role", ["--check"]),
     "ingest fetch": (ingest, "run_fetch", ["fetch"]),
     "ingest load": (ingest, "run_load", ["load"]),
+    "law fetch": (law_cli, "run_fetch", ["fetch"]),
     "report": (report, "build_report", ["--out", "never_written.md"]),
 }
-LEAK = "키 {}, 인증키 {}, 비밀번호 {}, {}"
-MASKED = LEAK.format("***", "***", "***", "***")
+LEAK = "키 {}, 인증키 {}, {}, 비밀번호 {}, {}"
+MASKED = LEAK.format("***", "***", "***", "***", "***")
 
 
 @pytest.fixture
-def secrets(agent_env: AgentDb, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str, str]:
-    """명령이 설정에서 읽는 비밀 값 넷: 모델 키, 공공데이터포털 인증키, 에이전트 계정과 적재 계정의 비밀번호."""
+def secrets(agent_env: AgentDb, monkeypatch: pytest.MonkeyPatch) -> tuple[str, ...]:
+    """명령이 설정에서 읽는 비밀 값 다섯: 모델 키, 공공데이터포털과 법제처의 인증키, 에이전트 계정과 적재 계정의 비밀번호."""
     monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", FAKE_KEY)
+    monkeypatch.setenv("LAW_GO_KR_OC", FAKE_LAW_KEY)
     loader_password = load_settings().db.password
     assert loader_password
-    return FAKE_MODEL_KEY, FAKE_KEY, agent_env.password, loader_password
+    return FAKE_MODEL_KEY, FAKE_KEY, FAKE_LAW_KEY, agent_env.password, loader_password
 
 
 @pytest.mark.parametrize("command", COMMANDS)
 def test_keys_and_passwords_are_masked_in_log_lines(
-    command: str, secrets: tuple[str, str, str, str], monkeypatch: pytest.MonkeyPatch, capsys
+    command: str, secrets: tuple[str, ...], monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     module, place, argv = COMMANDS[command]
 
@@ -64,7 +67,7 @@ def test_keys_and_passwords_are_masked_in_log_lines(
 
 
 def test_role_masks_the_error_text_of_the_database(
-    secrets: tuple[str, str, str, str], monkeypatch: pytest.MonkeyPatch, capsys
+    secrets: tuple[str, ...], monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     """DB가 낸 오류 글은 로그 가리개와 따로 한 번 더 가린다(role.py). 접속 오류의 글에는 접속 정보가 섞일 수 있다."""
 

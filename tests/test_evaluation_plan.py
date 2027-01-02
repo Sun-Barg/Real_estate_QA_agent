@@ -1,7 +1,8 @@
 """평가 계획 문서(docs/evaluation_v0.3.md)에 적은 값이 코드와 같은지 견준다.
 
 계획은 시험 세트를 돌리기 전에 굳힌 것이다. 그 뒤에 코드가 달라지면 여기서 걸린다. 다음 판에서 프롬프트나 도구, 채점
-규칙을 고치기 시작하면 이 파일을 지운다. v0.3의 값은 태그 v0.3의 코드에 남는다.
+규칙을 고치기 시작하면 이 파일을 지운다. v0.3의 값은 태그 v0.3의 코드에 남는다. v0.4는 그것들을 고치지 않아 남겨 두었고,
+판을 올리며 달라진 둘(결과를 쓰는 폴더의 판과 비용 상한)만 v0.3의 값을 여기에 적어 견준다.
 
 시험 문항 파일에서는 수만 센다(count). 단언에 문항을 그대로 넣으면 실패했을 때 그 글이 화면과 자동 검사의 로그에
 찍힌다. 비용의 어림과 자료의 행 수는 견줄 값이 저장소에 없어 보지 않는다.
@@ -22,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from real_estate_qa_agent import paths, records, scope
+from real_estate_qa_agent import paths, scope
 from real_estate_qa_agent.answer import Status
 from real_estate_qa_agent.evaluate import REPEATS, SETS, conditions
 from real_estate_qa_agent.evaluate import __main__ as cli
@@ -53,6 +54,8 @@ from real_estate_qa_agent.sqltool import SqlLimits
 PLAN = Path(__file__).resolve().parents[1] / "docs" / "evaluation_v0.3.md"
 COMMAND = "uv run python -m real_estate_qa_agent.evaluate "
 AFTERWARDS = "실행 뒤에 알게 된 것"  # 이 절은 시험 뒤에 쓴다
+PLAN_VERSION = "v0.3"  # 그때의 paths.RUN_VERSION
+PLAN_TOTAL_LIMIT_USD = 80  # 그때의 records.TOTAL_LIMIT_USD
 
 MODEL_LABELS = {PASS_MODEL: "대표 모델", "claude-sonnet-5-6": "둘째 모델"}
 TIMES = {1: "한 번씩", 3: "세 번씩"}
@@ -175,7 +178,7 @@ def test_grading_commands_come_after_and_write_to_the_results_folder() -> None:
         if line.startswith(COMMAND)
     ]
     graded = commands("grade")
-    assert {args.out for args in (*graded, *commands("compare"))} == {Path("results") / paths.RUN_VERSION}
+    assert {args.out for args in (*graded, *commands("compare"))} == {Path("results") / PLAN_VERSION}
     # 공개된 문서에 번호가 적힌 문항을 뺀 숫자는 v0.2의 시험 문항에서만 함께 적는다.
     sets = {args.name: args.set for args in commands("run")}
     assert [bool(args.without) for args in graded] == [sets[args.name] == PASS_SET for args in graded]
@@ -190,8 +193,8 @@ def test_each_run_can_finish_under_its_limit() -> None:
     runs = commands("run")
     assert all(dollars[args.name] < args.max_usd for args in runs)
     spent = Decimal(re.search(r"v0\.3에 쓴 돈은 ([\d.]+)달러", section("돌리는 순서"))[1])
-    assert spent + sum(args.max_usd for args in runs) < 60 < records.TOTAL_LIMIT_USD
-    assert f"모두 더한 상한은 {records.TOTAL_LIMIT_USD}달러다" in section("돌리는 순서")
+    assert spent + sum(args.max_usd for args in runs) < 60 < PLAN_TOTAL_LIMIT_USD
+    assert f"모두 더한 상한은 {PLAN_TOTAL_LIMIT_USD}달러다" in section("돌리는 순서")
 
 
 # ---- 문항과 자료의 수
@@ -316,7 +319,7 @@ def test_names_of_failures_and_causes() -> None:
     text = section("실패 갈래와 세부 원인")
     assert f"먼저 맞는 것이다: {', '.join(FAILURE_LABELS.values())}." in text
     assert tuple(row[0] for row in tables("실패 갈래와 세부 원인")[0][1:]) == CAUSES
-    assert f"`results/{paths.RUN_VERSION}/{causes_path('<실행 이름>').name}`" in text
+    assert f"`results/{PLAN_VERSION}/{causes_path('<실행 이름>').name}`" in text
 
 
 def test_numbers_of_questions_whose_answer_text_is_read() -> None:

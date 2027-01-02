@@ -38,7 +38,7 @@ from real_estate_qa_agent.errors import AgentSetupError
 from real_estate_qa_agent.graph import Agent
 from real_estate_qa_agent.model import DEFAULT_MODEL, build_model
 from real_estate_qa_agent.prompt import load_prompt
-from real_estate_qa_agent.records import append_record, read_records
+from real_estate_qa_agent.records import TOTAL_LIMIT_USD, TOTAL_NAME, append_record, read_records
 from real_estate_qa_agent.sqltool import SqlLimits, SqlResult, SqlTool
 
 QUESTION = "2024년 7월 종로구 거래는 몇 건인가요?"
@@ -275,10 +275,11 @@ def test_model_without_a_price_is_refused(agent_env: AgentDb, capsys) -> None:
 
 def test_spent_limit_of_the_version_is_refused(agent_env: AgentDb, runs_dir: Path, capsys) -> None:
     """평가 실행에 쓴 돈까지 더한다."""
-    append_record(runs_dir / "test" / "records.jsonl", {"cost_usd": 78.0})
+    append_record(runs_dir / "test" / "records.jsonl", {"cost_usd": float(TOTAL_LIMIT_USD) - 2})
     append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 1.5})
     said = refused([QUESTION], capsys)
-    assert "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.50달러)." in said
+    spent = f"{float(TOTAL_LIMIT_USD) - 0.5:.2f}"
+    assert f"{TOTAL_NAME}의 상한 {TOTAL_LIMIT_USD}달러까지 1달러가 남지 않았습니다(쓴 돈 {spent}달러)." in said
     assert len(read_records(runs_dir / "ask" / "records.jsonl")) == 1  # 부르지 않았으면 기록도 없다
 
 

@@ -28,7 +28,7 @@ from real_estate_qa_agent.model import DEFAULT_MODEL
 from real_estate_qa_agent.prompt import available_versions, load_prompt
 from real_estate_qa_agent.questions import questions_dir, questions_path
 from real_estate_qa_agent.questions.spec import dump_questions
-from real_estate_qa_agent.records import append_record, read_records
+from real_estate_qa_agent.records import TOTAL_LIMIT_USD, TOTAL_NAME, append_record, read_records
 from real_estate_qa_agent.sqltool import SqlLimits
 
 RUN = ["run", "dev-1", "--set", "dev", "--repeats", "1", "--max-usd", "5"]
@@ -124,7 +124,8 @@ def test_run_then_grade(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixtu
     assert summary.startswith("# 평가 결과: dev-1\n") and "| **표까지 채점한 문항** | 4 | 4 | 100.0% | 0 |" in summary
     assert f"- 실행한 커밋: {'a' * 40}\n- 채점한 커밋: {'b' * 40}\n" in summary
     assert "이 실행에 쓴 돈은 모두 0.1100달러입니다" in summary
-    assert "v0.3에 지금까지 쓴 돈은 1.61달러이고 상한은 80달러입니다." in summary  # ask에 쓴 1.5달러까지
+    # ask에 쓴 1.5달러까지
+    assert f"{paths.RUN_VERSION}에 지금까지 쓴 돈은 1.61달러이고 상한은 {TOTAL_LIMIT_USD}달러입니다." in summary
     # 비용 어림에 보이는 실행의 크기는 세트의 문항 수와 기본 회차에서 나온다. 시범은 어림해 보일 실행이 아니다.
     assert re.findall(r"^- (\S+ 세트 .*?), ", summary, re.MULTILINE) == [
         "dev 세트 6문항 × 3회: 0.0183달러 × 18 = 0.33달러",
@@ -155,7 +156,8 @@ def test_same_command_picks_up_where_it_stopped(
     capsys.readouterr()
     again = Factory()
     assert cli.main(RUN, model_factory=again) == 0
-    assert "남은 것 5번. 쓴 돈은 이 실행 0.03/5달러, v0.3 전체 0.03/80달러" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert f"남은 것 5번. 쓴 돈은 이 실행 0.03/5달러, {TOTAL_NAME} 0.03/{TOTAL_LIMIT_USD}달러" in said
     assert again.model.requests == 9  # 남은 다섯 문항: SQL을 쓰는 넷은 두 번, F01은 한 번
     done = Factory()
     assert cli.main(RUN, model_factory=done) == 0
@@ -209,10 +211,12 @@ def test_limit_of_the_run_is_what_the_command_says(bench: Path, capsys: pytest.C
 
 
 def test_money_spent_elsewhere_counts(bench: Path, runs_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": 79.5})
+    spent = float(TOTAL_LIMIT_USD) - 0.5
+    append_record(runs_dir / "ask" / "records.jsonl", {"cost_usd": spent})
     factory = Factory()
     assert cli.main(RUN, model_factory=factory) == 1
-    assert "v0.3 전체의 상한 80달러까지 1달러가 남지 않았습니다(쓴 돈 79.50달러)" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert f"{TOTAL_NAME}의 상한 {TOTAL_LIMIT_USD}달러까지 1달러가 남지 않았습니다(쓴 돈 {spent:.2f}달러)" in said
     assert factory.model.requests == 0
 
 

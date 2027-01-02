@@ -413,7 +413,7 @@ def test_estimate_is_the_mean_times_the_number_of_runs() -> None:
     text = summary_of(questions, records)
     assert "- dev 세트 24문항 × 1회: 0.0300달러 × 24 = 0.72달러, 30.0초 × 24 = 12분" in text
     assert "- test 세트 60문항 × 3회: 0.0300달러 × 180 = 5.40달러, 30.0초 × 180 = 90분" in text
-    assert "v0.3에 지금까지 쓴 돈은 4.50달러이고 상한은 80달러입니다." in text
+    assert f"{summary.RUN_VERSION}에 지금까지 쓴 돈은 4.50달러이고 상한은 80달러입니다." in text
     assert "비용 어림" not in summary_of(questions, records, set_name="test")
 
 
