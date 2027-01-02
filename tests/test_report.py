@@ -32,6 +32,10 @@ C = UnitKey("11680", "202407")
         (61250.5, "61250.5"),
         (61000.0, "61000"),
         (1234567.0, "1234567"),
+        (0.00005, "0.00005"),
+        (-0.00005, "-0.00005"),
+        (1e15, "1000000000000000"),
+        (0.1 + 0.2, "0.3"),
         (Decimal("95.3"), "95.3"),
         (376512, "376512"),
         ("서울 서초구 | 종로구", "서울 서초구 \\| 종로구"),
@@ -39,6 +43,10 @@ C = UnitKey("11680", "202407")
 )
 def test_format_cell(value: object, expected: str) -> None:
     assert report.format_cell(value) == expected
+
+
+def test_bar_in_a_column_name_does_not_split_the_column() -> None:
+    assert report.markdown_table(["a|b", "c"], [["x|y", 1]])[::2] == ["| a\\|b | c |", "| x\\|y | 1 |"]
 
 
 def test_report_sql_files_exist() -> None:

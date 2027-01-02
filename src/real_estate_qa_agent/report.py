@@ -17,6 +17,7 @@ import argparse
 import logging
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -53,12 +54,15 @@ def format_cell(value: object) -> str:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, float):
-        return format(value, ".15g")
+        return format(Decimal(format(value, ".15g")), "f")  # .15g만 쓰면 아주 작거나 큰 값이 지수로 나온다
     return str(value).replace("|", "\\|").replace("\n", " ")
 
 
 def markdown_table(columns: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
-    lines = ["| " + " | ".join(columns) + " |", "|" + "|".join(" --- " for _ in columns) + "|"]
+    lines = [
+        "| " + " | ".join(format_cell(name) for name in columns) + " |",
+        "|" + "|".join(" --- " for _ in columns) + "|",
+    ]
     lines += ["| " + " | ".join(format_cell(value) for value in row) + " |" for row in rows]
     return lines
 

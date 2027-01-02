@@ -377,7 +377,9 @@ def test_rules_written_between_two_versions_of_the_prompt() -> None:
     three = (NO_SUCH_APT, TIES, OVER_FIFTY)
     assert rules_written(3, 4) == rules_written(1, 4) == three
     assert rules_written(3, 3) == rules_written(4, 4) == rules_written(1, 3) == rules_written(4, 5) == ()
-    assert set(paired.WRITTEN_RULES) <= set(available_versions())
+    # 판 4부터는 판마다 줄이 있어야 한다. 새로 적은 규칙이 없으면 빈 묶음을 적는다. 빠뜨리면 그 판의 규칙을 묻는 문항이
+    # 조용히 '나머지'로 간다.
+    assert set(paired.WRITTEN_RULES) == {version for version in available_versions() if version >= 4}
 
 
 def test_rules_of_two_later_versions_add_up(monkeypatch: pytest.MonkeyPatch) -> None:

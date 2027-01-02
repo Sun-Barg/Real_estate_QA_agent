@@ -476,3 +476,12 @@ def test_recount_reads_the_same_deals_as_the_loader(tmp_path: Path) -> None:
     assert [(d.registered, d.cancelled) for d in deals] == [(t.rgst_date, t.cdeal_day) for t in trades]
     assert deals[0].gu == "종로구" and deals[0].cancelled == date(2024, 8, 1) and deals[1].cancelled is None
     assert [d.leased for d in deals] == [t.land_leasehold_gbn == "Y" for t in trades] == [False, False, True]
+
+
+def test_recount_leaves_out_a_unit_that_stopped_halfway(tmp_path: Path) -> None:
+    """받다가 멈춘 <계약월>.tmp 폴더는 적재가 읽지 않는다. 다시 세는 쪽도 읽지 않아야 같은 거래를 센다."""
+    for name, number in (("202407", 3), ("202408.tmp", 2)):
+        folder = tmp_path / "11110" / name
+        folder.mkdir(parents=True)
+        (folder / "page_001.xml").write_bytes(make_page(items_for(UnitKey("11110", name[:6]), number)))
+    assert len(list(recount.deals_from_xml(tmp_path))) == 3

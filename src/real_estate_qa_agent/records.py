@@ -103,15 +103,25 @@ def _masked(value: Any, secrets: Sequence[str | None]) -> Any:
     return value
 
 
+def _ends_mid_line(path: Path) -> bool:
+    """파일이 줄바꿈 없이 끝나는지. 손으로 줄을 빼고 저장하면 그럴 수 있다(CLAUDE.md의 깨진 줄을 빼는 절차)."""
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    with path.open("rb") as file:
+        file.seek(-1, os.SEEK_END)
+        return file.read(1) != b"\n"
+
+
 def append_record(path: Path, record: Mapping[str, Any], *, secrets: Iterable[str | None] = ()) -> None:
     """기록 한 줄을 덧붙이고 디스크에 내린다. secrets의 값이 섞여 들어갔으면 가린다."""
     # 가린 뒤에 JSON으로 바꾼다. JSON으로 바꾼 줄을 가리면 이스케이프까지 지워져 읽지 못하는 줄이 될 수 있다.
     line = json.dumps(_masked(record, tuple(secrets)), ensure_ascii=False, allow_nan=False)
     path.parent.mkdir(parents=True, exist_ok=True)
+    start = "\n" if _ends_mid_line(path) else ""  # 그대로 이어 쓰면 앞 줄에 붙어 두 줄을 모두 읽지 못한다
     # 모델이 짝이 없는 서로게이트(\ud83d 같은 것)를 내면 UTF-8로 쓸 수 없다. backslashreplace가 바꿔 쓰는 모양이
     # JSON의 이스케이프와 같아서 다시 읽으면 원래 글자가 된다.
     with path.open("a", encoding="utf-8", errors="backslashreplace", newline="\n") as file:
-        file.write(line + "\n")
+        file.write(start + line + "\n")
         file.flush()
         os.fsync(file.fileno())
 

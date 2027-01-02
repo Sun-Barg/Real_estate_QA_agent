@@ -7,7 +7,8 @@
 - 뒤의 문항도 같은 오류가 날 상황이면 실행 전체를 멈춘다(_halt). 이때 걸린 문항은 시도로 세지 않으므로, 원인을 고친
   뒤 같은 명령을 다시 돌리면 그 문항부터 다시 부른다. 쓴 돈은 그대로 센다.
 - 그 밖의 오류는 적고 넘어간다. 두 번 모두 오류로 끝난 것을 어떻게 셀지는 채점기가 정한다(grade.py). 두 번째가 요청이
-  원인인 오류(HTTP 400)면 틀린 답으로 세고, 나머지는 분모에 넣지 않고 건수만 적는다.
+  원인인 오류(HTTP 400)면 틀린 답으로 세고, 나머지는 분모에 넣지 않고 건수만 적는다. 그래서 끝에 한 번 더 돌릴 때의
+  400은 '세 번 이어진 오류'로 세지 않는다. 세면 한 문항의 세 회차가 모두 400일 때 실행이 끝나지 않는다.
 
 무엇이 끝났는지는 언제나 기록 파일에서 다시 구한다. 이어 하기가 따로 기억하는 것은 없다.
 """
@@ -40,6 +41,7 @@ from ..records import (
     spent_usd,
 )
 from ..report import KST
+from .grade import REQUEST_ERROR_STATUS
 
 log = logging.getLogger("real_estate_qa_agent")
 
@@ -99,8 +101,9 @@ def remaining(jobs: Sequence[Job], records: Iterable[Record]) -> tuple[list[Job]
 def fatal(error: CallFailure) -> str | None:
     """뒤의 문항도 같은 오류가 날 오류면 그 까닭. 이 문항만의 오류일 수 있으면 None.
 
-    표시는 2026-12-22에 읽은 공식 문서의 것이고 실제로 받아 본 것은 없다. 글로 알아보는 둘은 문구가 바뀌면 놓친다.
-    그때는 '세 번 이어진 오류'가 멈춘다.
+    표시는 2026-12-22에 읽은 공식 문서의 것이고(계약의 지출 한도는 2027-01-02에 읽었다) 실제로 받아 본 것은 없다.
+    글로 알아보는 둘은 문구가 바뀌면 놓친다. 그때는 '세 번 이어진 오류'가 멈춘다. 다만 끝에 한 번 더 돌릴 때의 400은
+    거기서 세지 않는다(_halt).
     """
     if error.status == 401:
         return "모델 키가 맞지 않습니다(401)"
@@ -110,6 +113,8 @@ def fatal(error: CallFailure) -> str | None:
         return "모델 키에 권한이 없습니다(403)"
     if error.code == "enforced_spend_limit_reached":
         return "사용 등급의 월 한도에 닿았습니다"
+    if error.code == "contract_spend_limit_reached":
+        return "계약의 지출 한도에 닿았습니다"
     if error.message.startswith("You have reached your specified"):
         return "Console에서 건 지출 한도에 닿았습니다"
     if "credit balance is too low" in error.message:
@@ -182,7 +187,7 @@ class Runner:
             run = self._agent.ask(job.question.question)
         except BaseException as exc:  # noqa: BLE001 - 무엇으로 끊겨도 그때까지 쓴 돈을 먼저 적는다
             broken = exc
-        halt = self._halt(run, broken)
+        halt = self._halt(run, broken, attempt)
         record = {
             **self._stamp,
             "question_id": job.question.id,
@@ -205,7 +210,7 @@ class Runner:
             raise broken  # 코드의 버그다. 감추지 않는다
         return halt.why if halt else None
 
-    def _halt(self, run: AgentRun | None, broken: BaseException | None) -> Halt | None:
+    def _halt(self, run: AgentRun | None, broken: BaseException | None, attempt: int) -> Halt | None:
         """이 문항 뒤에 실행 전체를 멈춰야 하면 그 까닭."""
         if run is None:
             if isinstance(broken, KeyboardInterrupt):
@@ -218,8 +223,14 @@ class Runner:
         if run.outcome is not Outcome.ERROR:
             self._errors_in_a_row = 0
             return None
-        if why := fatal(self._meter.calls[-1].error):
+        error = self._meter.calls[-1].error
+        if why := fatal(error):
             return Halt(f"{why}: {run.detail}")
+        if attempt > 1 and error.status == REQUEST_ERROR_STATUS:
+            # 다시 물은 것도 400이면 이 회차는 '요청 오류'로 끝났다(평가 계획의 '세는 규칙'). 이 단계에는 이미 한 번
+            # 실패한 것만 모여 있어, 400이 잇달아 나도 바깥의 원인이라고 볼 수 없다. 서버가 답한 것이라 횟수도 처음부터 센다.
+            self._errors_in_a_row = 0
+            return None
         self._errors_in_a_row += 1
         if self._errors_in_a_row == MAX_ERRORS_IN_A_ROW:
             return Halt(f"오류가 {MAX_ERRORS_IN_A_ROW}번 이어졌습니다: {run.detail}", voids=MAX_ERRORS_IN_A_ROW)

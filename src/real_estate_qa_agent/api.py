@@ -220,5 +220,6 @@ class RtmsClient:
         return f"응답 원문을 {path.as_posix()}에 남겼습니다(인증키는 가렸습니다)"
 
     def _snippet(self, body: bytes, limit: int = 200) -> str:
+        # 먼저 가리고 자른다. 자른 뒤에 가리면 자른 자리에 걸친 키의 앞부분이 키 전체와 달라 가려지지 않는다.
         text = " ".join(body.decode("utf-8", errors="replace").split())
-        return redact(text[:limit], [self._key])
+        return redact(text, [self._key])[:limit]

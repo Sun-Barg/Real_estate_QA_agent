@@ -26,7 +26,8 @@ services:
       # 예: docker compose exec db psql -U reqa -d reqa -f /sql/examples/02_load_check.sql
       - ./sql:/sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # TCP로 본다. DB를 처음 만들 때 이미지가 잠시 띄우는 초기화용 서버는 소켓만 열어서, 소켓으로 보면 그때도 통과한다.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 12

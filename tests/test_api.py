@@ -290,6 +290,15 @@ def test_key_never_reaches_logs_or_errors(make_client, captured_log: io.StringIO
     assert "HTTP Request" not in output  # httpx의 요청 로그는 WARNING 아래라 찍히지 않는다
 
 
+def test_key_cut_in_half_by_the_snippet_is_masked_too(make_client) -> None:
+    """오류 글에는 본문의 앞 200자만 싣는다. 키가 그 자리에 걸쳐도 앞부분이 남지 않는다."""
+    client, _ = make_client([httpx.Response(500, content=("." * 195 + FAKE_KEY + "~~~").encode())])
+    with pytest.raises(ApiError) as caught:
+        client.fetch_unit(UNIT)
+    assert "." * 195 + "***~~" in str(caught.value) and "~~~" not in str(caught.value)
+    assert FAKE_KEY[:4] not in str(caught.value)
+
+
 # ---- 오류로 끝난 응답의 원문 남기기
 #
 # 한도 오류(22, 23)는 받아 본 적이 없어 실제 모양(HTTP 상태, 머리, 본문)을 모른다. 일부러 한도를 넘겨 보지 않고,

@@ -155,6 +155,23 @@ def test_secret_that_looks_different_in_json_is_masked_too(tmp_path: Path) -> No
     ]
 
 
+def test_record_after_a_file_that_ends_mid_line_starts_a_new_line(tmp_path: Path) -> None:
+    """깨진 줄을 손으로 빼고 줄바꿈 없이 저장한 파일에 이어 써도 앞 줄에 붙지 않는다."""
+    path = tmp_path / "records.jsonl"
+    append_record(path, {"cost_usd": 0.02})
+    path.write_bytes(path.read_bytes().removesuffix(b"\n"))
+    append_record(path, {"cost_usd": 0.5})
+    assert [record["cost_usd"] for record in read_records(path)] == [0.02, 0.5]
+    assert path.read_bytes().count(b"\n") == 2
+
+
+def test_record_in_an_empty_file_is_the_first_line(tmp_path: Path) -> None:
+    path = tmp_path / "records.jsonl"
+    path.touch()
+    append_record(path, {"cost_usd": 0.02})
+    assert path.read_text(encoding="utf-8") == '{"cost_usd": 0.02}\n'
+
+
 def test_no_file_means_nothing_was_run(tmp_path: Path) -> None:
     assert read_records(tmp_path / "records.jsonl") == []
     assert (spent_in(tmp_path / "records.jsonl"), spent_usd(tmp_path / "없는 폴더")) == (0, 0)

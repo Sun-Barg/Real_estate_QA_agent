@@ -1107,6 +1107,8 @@ def deals_from_xml(folder: Path) -> Iterator[Deal]:
     """data/raw/<지역코드>/<계약월>/page_*.xml의 거래. 해제된 거래도 준다."""
     gu_names = {region.lawd_cd: region.sgg_nm for region in SEOUL_GU}
     for path in sorted(folder.glob("[0-9]*/[0-9]*/page_*.xml")):
+        if not path.parent.name.isdigit():  # 받다가 멈춘 <계약월>.tmp는 적재도 읽지 않는다
+            continue
         for item in ET.parse(path).iter("item"):
             value = {child.tag: (child.text or "").strip() for child in item}
             yield Deal(

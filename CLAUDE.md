@@ -24,11 +24,12 @@
 
 ## 프롬프트와 질문 세트
 
-- 시스템 프롬프트는 판마다 파일 하나다(`src/real_estate_qa_agent/prompts/system_prompt_v<N>.md`). 본문을 고칠 때는 가장 새 판의 파일을 다음 번호의 이름으로 복사해 고치고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 파일과 해시는 고치지 않는다.
+- 시스템 프롬프트는 판마다 파일 하나다(`src/real_estate_qa_agent/prompts/system_prompt_v<N>.md`). 본문을 고칠 때는 가장 새 판의 파일을 다음 번호의 이름으로 복사해 고치고 `tests/test_prompt.py`의 `KNOWN_VERSIONS`에 새 해시를 더한다. 실행 기록에 쓰인 판의 파일과 해시는 고치지 않는다. 새 판에 정답 규칙을 새로 적었으면 `evaluate/paired.py`의 `WRITTEN_RULES`에도 그 규칙의 이름을 적는다. 새로 적은 것이 없으면 빈 묶음을 적는다.
+- 다음 프롬프트 판의 효과는 새로 만든 시험 문항으로 잰다. v0.3의 시험 문항은 다시 묻더라도 전보다 나빠지지 않았는지 보는 데만 쓴다.
 - 시스템 프롬프트와 도구 설명은 dev 문항만 보고 고친다. 그 일을 하는 세션은 아래를 열지 않는다. 시험 문항의 글이나 정답, 틀의 성질이 들어 있다.
   - v0.2: `questions/v0.2/test.jsonl`, `data/review/v0.2/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.2/`와 `results/v0.2/` 아래), 정답과 견주려고 따로 쓴 SQL과 그 결과(`questions/v0.2_crosscheck/`), `docs/questions_v0.2.md`, 문항을 만든 기록 `questions/v0.2/build.json`.
   - v0.3: `questions/v0.3/test.jsonl`, 시험 문항을 만든 기록 `questions/v0.3/build_test.json`, `data/review/v0.3/test.md`, 시험 세트를 돌린 기록과 채점 결과(`data/runs/v0.3/`와 `results/v0.3/` 아래. v0.2의 시험 문항을 다시 물은 실행도 든다), 정답과 견주려고 따로 쓴 SQL과 그 결과(`questions/v0.3_crosscheck/`), `docs/questions_v0.3.md`, `docs/evaluation_v0.3.md`의 282행부터 끝까지(맨 아래 절 '실행 뒤에 알게 된 것'. 시험 문항의 번호가 적혀 있다. 이 파일도 줄 범위를 주고 읽는다). dev 문항을 만든 기록 `questions/v0.3/build_dev.json`은 열어도 된다.
-  - 여러 판에 걸친 것: 시험 문항의 틀이 든 `src/real_estate_qa_agent/questions/templates/`, 문항을 만드는 코드 `src/real_estate_qa_agent/questions/build.py`, `tests/recount*.py`, `tests/test_questions*.py`.
+  - 여러 판에 걸친 것: 시험 문항의 틀이 든 `src/real_estate_qa_agent/questions/templates/`, 문항을 만드는 코드 `src/real_estate_qa_agent/questions/build.py`, 틀이 묻는 경계값이 적힌 `tests/fake_city.py`, `tests/recount*.py`, `tests/test_questions*.py`.
   - `docs/evaluation_v0.2.md`의 171 ~ 188행('실행 뒤에 알게 된 것'의 두 소절 '모두 맞은 결과를 다시 확인한 것'과 '규칙의 글과 코드가 다른 곳'). v0.2 시험 문항의 번호가 적혀 있다. 이 파일은 줄 범위를 주고 읽는다.
   - GitHub Actions의 로그. 실패한 테스트의 글과 ruff가 짚은 코드 줄이 찍힌다. 프롬프트를 고치는 세션은 작업과 단계의 성공, 실패만 본다.
   - 위 파일의 글이 섞여 나오는 명령의 출력. `grep`, `ruff`, `git show`, `git log -p`는 볼 파일의 이름을 주고 돌리고, `pytest`는 `--tb=no -rN`으로 돌린다.

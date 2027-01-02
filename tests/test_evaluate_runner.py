@@ -232,8 +232,10 @@ def test_retry_waits_for_the_whole_run_even_across_restarts(bench: Bench) -> Non
     assert bench.places == [("A01", 1, 1), ("A02", 1, 1), ("B01", 1, 1), ("D01", 1, 1), ("A01", 1, 2)]
 
 
-def test_three_errors_in_a_row_stop_the_run_and_do_not_count_as_tries(bench: Bench) -> None:
-    stopped = bench.run([answer(), api_error(), api_error(), api_error()])
+@pytest.mark.parametrize("status", [500, 400])
+def test_three_errors_in_a_row_stop_the_run_and_do_not_count_as_tries(bench: Bench, status: int) -> None:
+    """처음 묻는 단계에서는 400도 센다. 서로 다른 세 문항이 잇달아 400이면 문항이 아니라 바깥의 원인일 수 있다."""
+    stopped = bench.run([answer(), api_error(status), api_error(status), api_error(status)])
     assert stopped.startswith("오류가 3번 이어졌습니다: APIStatusError")
     assert [record["halt"] and record["halt"]["voids"] for record in bench.records] == [None, None, None, 3]
     assert set(attempts(bench.records)) == {("A01", 1)}
@@ -249,6 +251,34 @@ def test_an_answer_between_errors_restarts_the_count(bench: Bench) -> None:
     assert sum(record["outcome"] == "error" for record in bench.records) == 4
 
 
+def test_question_that_always_breaks_the_request_does_not_hold_up_the_run(bench: Bench) -> None:
+    """한 문항의 세 회차가 모두 400이면 다시 묻는 단계에서 오류가 세 번 이어진다. 그래도 끝까지 돌고 또 묻지 않는다."""
+    jobs, bad = make_jobs(QUESTIONS, 3), api_error(400)
+    assert bench.run([answer(), bad, answer(), answer()] * 3 + [bad] * 3, jobs=jobs) is None
+    assert [record["halt"] for record in bench.records] == [None] * 15
+    tries = attempts(bench.records)
+    assert [[record["outcome"] for record in tries["A02", repeat]] for repeat in (1, 2, 3)] == [["error"] * 2] * 3
+    assert bench.run([], jobs=jobs) is None
+
+
+@pytest.mark.parametrize("status", [500, 429, 404])
+def test_other_errors_in_a_row_still_stop_the_retries(bench: Bench, status: int) -> None:
+    """다시 묻는 단계에서 세지 않는 것은 400뿐이다. 400이 아닌 4xx도 서버 쪽 오류와 같이 센다."""
+    jobs, bad = make_jobs(QUESTIONS, 3), api_error(status)
+    stopped = bench.run([answer(), bad, answer(), answer()] * 3 + [bad] * 3, jobs=jobs)
+    assert stopped.startswith("오류가 3번 이어졌습니다: APIStatusError")
+    assert bench.records[-1]["halt"]["voids"] == 3
+    assert bench.run([answer()] * 3, jobs=jobs) is None  # 시도로 세지 않았으므로 세 번을 다시 묻는다
+
+
+def test_broken_request_between_server_errors_restarts_the_count(bench: Bench) -> None:
+    """다시 묻는 단계의 400은 서버가 답한 것이다. 앞뒤의 서버 오류를 잇달아 난 것으로 세지 않는다."""
+    jobs = make_jobs(QUESTIONS, 2)
+    first_pass = [answer(), api_error(), api_error(), answer()] * 2
+    assert bench.run([*first_pass, api_error(), api_error(), api_error(400), api_error()], jobs=jobs) is None
+    assert [record["halt"] for record in bench.records] == [None] * 12
+
+
 # ---- 실행 전체를 멈추는 오류
 
 
@@ -262,6 +292,7 @@ SPENT_OUT = "You have reached your specified workspace API usage limits. You wil
         (402, "가짜 결제 오류", None, "결제 정보에 문제가 있습니다(402)"),
         (403, "가짜 권한 오류", None, "모델 키에 권한이 없습니다(403)"),
         (429, "가짜 한도 오류", {"error_code": "enforced_spend_limit_reached"}, "사용 등급의 월 한도에 닿았습니다"),
+        (429, "가짜 한도 오류", {"error_code": "contract_spend_limit_reached"}, "계약의 지출 한도에 닿았습니다"),
         (400, SPENT_OUT, None, "Console에서 건 지출 한도에 닿았습니다"),
         (400, "Your credit balance is too low to access the API.", None, "크레딧 잔액이 모자랍니다"),
     ],
@@ -279,7 +310,9 @@ def test_errors_that_every_question_would_meet_stop_at_once(
 
 
 @pytest.mark.parametrize(
-    ("status", "code"), [(400, None), (404, None), (429, None), (500, None), (529, None), (None, None)]
+    ("status", "code"),
+    # ramp_limit_exceeded는 지출 한도가 아니라 사용량이 느는 속도의 제한이다. 기다리면 풀린다.
+    [(400, None), (404, None), (429, None), (429, "ramp_limit_exceeded"), (500, None), (529, None), (None, None)],
 )
 def test_other_errors_may_belong_to_one_question(status: int | None, code: str | None) -> None:
     assert fatal(CallFailure("이름", status, "종류", code, "messages.1: 가짜 오류")) is None
@@ -334,6 +367,8 @@ def halting_retry(kind: str) -> tuple[AIMessage | BaseException, Any, str]:
     """다시 묻는 단계에서 실행 전체를 멈추게 하는 응답, 그때 쓸 SQL 도구, 멈춘 까닭의 앞머리."""
     if kind == "모델 키":
         return api_error(401, "invalid x-api-key"), None, "모델 키가 맞지 않습니다(401): APIStatusError"
+    if kind == "지출 한도":  # 이것도 400이다. 문항이 원인인 400으로 여기고 넘어가면 안 된다
+        return api_error(400, SPENT_OUT), None, "Console에서 건 지출 한도에 닿았습니다: APIStatusError"
     if kind == "다른 모델":
         return ai_answer(), None, f"요청한 모델은 {DEFAULT_MODEL}인데"
     if kind == "Ctrl+C":
@@ -342,7 +377,7 @@ def halting_retry(kind: str) -> tuple[AIMessage | BaseException, Any, str]:
     return ours(ai_sql("SELECT 1")), lost, "DB 연결이 끊겼습니다: 가짜 연결 끊김"
 
 
-@pytest.mark.parametrize("kind", ["모델 키", "다른 모델", "Ctrl+C", "DB 끊김"])
+@pytest.mark.parametrize("kind", ["모델 키", "지출 한도", "다른 모델", "Ctrl+C", "DB 끊김"])
 def test_stop_during_the_retries_stops_the_run(bench: Bench, kind: str) -> None:
     """오류를 다시 묻는 단계에서 온 멈춤도 실행 전체를 멈춘다. 무시하면 같은 일을 겪을 다음 문항으로 넘어간다."""
     reply, tool, why = halting_retry(kind)
